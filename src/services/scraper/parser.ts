@@ -1,5 +1,5 @@
 import { parseDocument } from 'htmlparser2';
-import { findAll, getAttributeValue, getChildren, textContent } from 'domutils';
+import { findAll, getChildren, textContent } from 'domutils';
 import type { AnyNode, Element } from 'domhandler';
 import type { LinkItem, ParsedEdition, ParsedRelease, ParsedVolume, PubStatus } from '../../types';
 
@@ -20,11 +20,11 @@ function coverOf(img: Element | undefined): string | null {
 export function volumeNumber(...texts: (string | undefined)[]): number | null {
   const cands = texts.map((t) => clean(t ?? '')).filter(Boolean);
   for (const t of cands) {
-    const m = t.match(/n[\u00ba\u00b0o]\.?\s*(\d+)\s*$/i);
+    const m = t.match(/n\.?[\u00ba\u00b0o]\.?\s*(\d+)\s*$/i);
     if (m) return parseInt(m[1], 10);
   }
   for (const t of cands) {
-    const all = [...t.matchAll(/n[\u00ba\u00b0o]\.?\s*(\d+)/gi)];
+    const all = [...t.matchAll(/n\.?[\u00ba\u00b0o]\.?\s*(\d+)/gi)];
     if (all.length) return parseInt(all[all.length - 1][1], 10);
   }
   return null;
@@ -37,7 +37,7 @@ const MONTHS: Record<string, number> = {
 
 const isEl = (n: AnyNode): n is Element => n.type === 'tag' || n.type === 'script' || n.type === 'style';
 const hasClass = (e: Element, c: string) => (e.attribs.class ?? '').split(/\s+/).includes(c);
-const clean = (s: string) => s.replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
+const clean = (s: string) => s.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
 const text = (n: AnyNode | AnyNode[]) => clean(textContent(n as AnyNode));
 const idFrom = (href: string | undefined, re: RegExp) => {
   const m = href?.match(re);
@@ -45,13 +45,24 @@ const idFrom = (href: string | undefined, re: RegExp) => {
 };
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** "Octubre 2002" | "15 Octubre 2002" | "Lunes, 2 Noviembre 2026" -> ISO date */
-export function parseSpanishDate(s: string): string | null {
+export interface ParsedDateInfo {
+  iso: string;
+  approx: boolean;
+}
+
+/** "Octubre 2002" (approx=true) | "15 Octubre 2002" (approx=false) | "Lunes, 2 Noviembre 2026" -> { iso, approx } */
+export function parseSpanishDateInfo(s: string): ParsedDateInfo | null {
   const m = s.toLowerCase().match(/(?:(\d{1,2})\s+(?:de\s+)?)?([a-záéíóú]+)\s+(?:de\s+)?(\d{4})/);
   if (!m) return null;
   const mo = MONTHS[m[2]];
   if (!mo) return null;
-  return `${m[3]}-${pad(mo)}-${pad(m[1] ? parseInt(m[1], 10) : 1)}`;
+  const approx = !m[1];
+  const day = m[1] ? parseInt(m[1], 10) : 1;
+  return { iso: `${m[3]}-${pad(mo)}-${pad(day)}`, approx };
+}
+
+export function parseSpanishDate(s: string): string | null {
+  return parseSpanishDateInfo(s)?.iso ?? null;
 }
 
 function parseStatus(s: string): PubStatus {
@@ -61,6 +72,22 @@ function parseStatus(s: string): PubStatus {
   if (t.includes('complet') || t.includes('finaliz') || t.includes('cerrad')) return 'Cerrada';
   if (t.includes('abiert') || t.includes('curso') || t.includes('public')) return 'Abierta';
   return 'Desconocido';
+}
+
+/** Normalizes edition format without truncating descriptive variants like "Rústica con sobrecubierta". */
+export function normalizeFormat(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const base = clean(raw.replace(/\s*\(.*$/, '').replace(/[,;].*$/, ''));
+  if (!base) return null;
+  const lower = base.toLowerCase();
+  if (lower.startsWith('rústica con sobrecubierta') || lower.startsWith('rustica con sobrecubierta')) return 'Rústica con sobrecubierta';
+  if (lower.startsWith('rústica sin sobrecubierta') || lower.startsWith('rustica sin sobrecubierta')) return 'Rústica sin sobrecubierta';
+  if (lower.startsWith('rústica con solapas') || lower.startsWith('rustica con solapas')) return 'Rústica con solapas';
+  if (lower.startsWith('cartoné') || lower.startsWith('cartone') || lower.startsWith('tapa dura')) return 'Cartoné';
+  if (lower.startsWith('rústica') || lower.startsWith('rustica') || lower.startsWith('tapa blanda')) return 'Rústica';
+  if (lower.startsWith('grapa')) return 'Grapa';
+  if (lower.startsWith('flexibook')) return 'Flexibook';
+  return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
 /** Splits a td's children into segments separated by <br>. */
@@ -82,7 +109,8 @@ export function parseEdition(html: string, id: number): ParsedEdition | null {
 
   // info cell = td.izq that contains h1
   const info = findAll((e) => e.name === 'td' && hasClass(e, 'izq'), doc.children).find(
-    (td) => findAll((e) => e === h1, [td]).length > 0);
+    (td) => findAll((e) => e === h1, [td]).length > 0
+  );
   const fields: Record<string, { text: string; links: { href: string; text: string }[] }> = {};
   if (info) {
     let cur: string | null = null;
@@ -92,7 +120,7 @@ export function parseEdition(html: string, id: number): ParsedEdition | null {
         fields[cur] = { text: '', links: [] };
       } else if (isEl(c) && c.name === 'br') cur = null;
       else if (cur) {
-        fields[cur].text += (isEl(c) ? textContent(c) : (c as { data?: string }).data ?? '');
+        fields[cur].text += isEl(c) ? textContent(c) : ((c as { data?: string }).data ?? '');
         if (isEl(c) && c.name === 'a' && c.attribs.href) fields[cur].links.push({ href: c.attribs.href, text: text(c) });
       }
     }
@@ -127,10 +155,12 @@ export function parseEdition(html: string, id: number): ParsedEdition | null {
   type Sec = 'regular' | 'pack' | 'skip';
   let sec: Sec = 'skip';
   let phase = 0; // 0 editado · 1 en preparación · 2 no editado
-  const used = new Set<number>();
   const nodes = findAll(
-    (e) => e.name === 'h2' || (e.name === 'td' && hasClass(e, 'cen') &&
-      findAll((x) => x.name === 'img' && hasClass(x, 'portada'), getChildren(e)).length > 0), doc.children);
+    (e) =>
+      e.name === 'h2' ||
+      (e.name === 'td' && hasClass(e, 'cen') && findAll((x) => x.name === 'img' && hasClass(x, 'portada'), getChildren(e)).length > 0),
+    doc.children
+  );
   let idx = 0;
   for (const td of nodes) {
     if (td.name === 'h2') {
@@ -144,30 +174,51 @@ export function parseEdition(html: string, id: number): ParsedEdition | null {
     if (sec === 'skip') continue;
     const img = findAll((x) => x.name === 'img' && hasClass(x, 'portada'), getChildren(td))[0];
     const lines = segments(td).map((sg) => clean(sg.map((n) => textContent(n)).join(''))).filter(Boolean);
-    let title = lines[0] ?? (img.attribs.alt ?? '');
+    const title = lines[0] ?? (img.attribs.alt ?? '');
     const parsedNum = volumeNumber(title, img.attribs.alt);
     let pages: number | null = null;
     let price: number | null = null;
     let date: string | null = null;
+    let dateApprox = 0;
     const extra: string[] = [];
     for (const l of lines.slice(1)) {
       const pm = l.match(/(\d+)\s*p[a\u00e1]g/i);
-      const pr = l.match(/([\d.]+,\d{1,2}|\d+)\s*\u20ac/);
+      const pr = l.match(/([\d.]+,\d{1,2}|\d+\.\d{1,2}|\d+)\s*\u20ac/);
       if (pm) pages = parseInt(pm[1], 10);
-      else if (pr) price = parseFloat(pr[1].replace(/\./g, '').replace(',', '.'));
-      else if (parseSpanishDate(l)) date = parseSpanishDate(l);
-      else extra.push(l);
+      else if (pr) {
+        const rawPrice = pr[1].includes(',') ? pr[1].replace(/\./g, '').replace(',', '.') : pr[1];
+        price = parseFloat(rawPrice);
+      } else {
+        const di = parseSpanishDateInfo(l);
+        if (di) {
+          date = di.iso;
+          dateApprox = di.approx ? 1 : 0;
+        } else {
+          extra.push(l);
+        }
+      }
     }
     const isPack = sec === 'pack' || /\b(pack|cofre|estuche|box\s?set|pack de inicio)\b/i.test(title + ' ' + extra.join(' '));
     if (isPack) continue;
     const number = parsedNum ?? ++idx;
     idx = Math.max(idx, number);
-    used.add(number);
-    volumes.push({ number, title, release_date: date, price, pages, cover_url: coverOf(img), is_pack: isPack ? 1 : 0, phase });
+    volumes.push({
+      number,
+      title,
+      release_date: date,
+      release_date_approx: dateApprox,
+      price,
+      pages,
+      cover_url: coverOf(img),
+      is_pack: 0,
+      phase,
+    });
   }
   // Red de seguridad: si casi todos los tomos comparten número, la extracción falló -> orden de la página.
   if (volumes.length > 2 && new Set(volumes.map((v) => v.number)).size * 2 < volumes.length) {
-    volumes.forEach((v, i) => { v.number = i + 1; });
+    volumes.forEach((v, i) => {
+      v.number = i + 1;
+    });
   }
 
   const synH = findAll((e) => e.name === 'h2' && text(e).startsWith('Sinopsis de'), doc.children)[0];
@@ -179,23 +230,26 @@ export function parseEdition(html: string, id: number): ParsedEdition | null {
   const total_jp = jp ? parseInt(jp[0], 10) : null;
   const siteEs = esF ? parseStatus(esF.text) : 'Desconocido';
   const status_jp = jpF ? parseStatus(jpF.text) : null;
-  // España: abierta mientras queden números en preparación / sin editar (o menos tomos que el original)
+
+  // Respetar siempre Cancelada y Pausada explícitas en España antes de aplicar heurísticas de Abierta/Cerrada
   let status: PubStatus = siteEs;
-  if (edited > 0 || pending > 0) {
+  if (siteEs !== 'Cancelada' && siteEs !== 'Pausada' && (edited > 0 || pending > 0)) {
     if (pending > 0) status = 'Abierta';
-    else if (siteEs === 'Cerrada') status = 'Cerrada'; // cerrada en España aunque tenga menos tomos que Japón
+    else if (siteEs === 'Cerrada') status = 'Cerrada';
     else if (total_jp != null && edited < total_jp) status = 'Abierta';
     else if (siteEs === 'Desconocido' || siteEs === 'Abierta') status = status_jp === 'Abierta' ? 'Abierta' : 'Cerrada';
   }
 
   return {
-    id, name, work_title,
+    id,
+    name,
+    work_title,
     original_title: f('Título original')?.text ?? null,
     authors,
     publisher_id: pubLink ? idFrom(pubLink.href, /id=(\d+)/) : null,
     publisher: pub ? (pubLink?.text ?? pub.text) : null,
     genre: col ? (col.links[0]?.text ?? col.text) : null,
-    format: fmt ? fmt.text.replace(/\s*\(.*$/, '').trim().split(/\s+/).slice(0, 1).join(' ') || null : null,
+    format: normalizeFormat(fmt?.text),
     size: sizeM ? sizeM[1].replace(/\s/g, '') : null,
     reading_dir: f('Sentido')?.text ?? null,
     total_jp,
@@ -208,12 +262,6 @@ export function parseEdition(html: string, id: number): ParsedEdition | null {
   };
 }
 
-function hash(str: string): number {
-  let h = 7;
-  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
-  return h;
-}
-
 function dedupe(v: ParsedVolume[]): ParsedVolume[] {
   const seen = new Set<number>();
   return v.filter((x) => (seen.has(x.number) ? false : (seen.add(x.number), true)));
@@ -223,7 +271,9 @@ function dedupe(v: ParsedVolume[]): ParsedVolume[] {
 export function parseCalendar(html: string): ParsedRelease[] {
   const doc = parseDocument(html);
   const nodes = findAll(
-    (e) => e.name === 'h2' || (e.name === 'div' && hasClass(e, 'rotulo')) || e.name === 'a', doc.children);
+    (e) => e.name === 'h2' || (e.name === 'div' && hasClass(e, 'rotulo')) || e.name === 'a',
+    doc.children
+  );
   const out: ParsedRelease[] = [];
   let publisher = '';
   let publisherId: number | null = null;
@@ -231,10 +281,10 @@ export function parseCalendar(html: string): ParsedRelease[] {
   for (const n of nodes) {
     if (n.name === 'h2') {
       publisher = text(n);
+      date = null; // evitar fuga de fecha de la editorial anterior
       const pa = findAll((x) => x.name === 'a', getChildren(n))[0];
       publisherId = idFrom(pa?.attribs.href, /editorial=(\d+)/);
-    }
-    else if (n.name === 'div') {
+    } else if (n.name === 'div') {
       const t = text(n);
       if (/\d{1,2}\s+\p{L}+\s+\d{4}/u.test(t)) date = parseSpanishDate(t);
     } else if (date) {
@@ -242,7 +292,15 @@ export function parseCalendar(html: string): ParsedRelease[] {
       const img = findAll((x) => x.name === 'img', getChildren(n))[0];
       if (eid && img) {
         const title = clean(img.attribs.alt ?? '');
-        out.push({ edition_id: eid, title, number: volumeNumber(title), date, publisher, publisher_id: publisherId, cover_url: coverOf(img) });
+        out.push({
+          edition_id: eid,
+          title,
+          number: volumeNumber(title),
+          date,
+          publisher,
+          publisher_id: publisherId,
+          cover_url: coverOf(img),
+        });
       }
     }
   }
@@ -260,9 +318,13 @@ export function parseCollectionLinks(html: string): { title: string | null; item
     const img = findAll((x) => x.name === 'img', getChildren(a))[0];
     const name = clean(text(a) || img?.attribs.alt || '');
     const prev = items.get(eid);
-    if (!prev || (!prev.cover_url && img)) items.set(eid, { id: eid, name: name || prev?.name || '', cover_url: coverOf(img) ?? prev?.cover_url ?? null });
+    if (!prev || (!prev.cover_url && img)) {
+      items.set(eid, {
+        id: eid,
+        name: name || prev?.name || '',
+        cover_url: coverOf(img) ?? prev?.cover_url ?? null,
+      });
+    }
   }
   return { title: h1, items: [...items.values()].filter((i) => i.name) };
 }
-
-export { getAttributeValue };

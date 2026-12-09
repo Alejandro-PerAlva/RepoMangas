@@ -44,9 +44,12 @@ CREATE TABLE IF NOT EXISTS volumes (
   number INTEGER NOT NULL,
   title TEXT NOT NULL,
   release_date TEXT,
+  release_date_approx INTEGER NOT NULL DEFAULT 0,
   price REAL,
   pages INTEGER,
   cover_url TEXT,
+  is_pack INTEGER NOT NULL DEFAULT 0,
+  phase INTEGER NOT NULL DEFAULT 0,
   UNIQUE (edition_id, number)
 );
 CREATE TABLE IF NOT EXISTS user_volume_state (
@@ -84,7 +87,16 @@ CREATE TABLE IF NOT EXISTS publishers (id INTEGER PRIMARY KEY, name TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS idx_vol_ed ON volumes(edition_id);
 CREATE INDEX IF NOT EXISTS idx_rel_date ON releases(date);
+CREATE INDEX IF NOT EXISTS idx_rel_ed_date ON releases(edition_id, date);
+CREATE INDEX IF NOT EXISTS idx_uvs_owned_read ON user_volume_state(owned, read);
 `;
+
+async function ensureColumn(db: SQLite.SQLiteDatabase, table: string, col: string, ddl: string) {
+  const cols = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
+  if (!cols.some((c) => c.name === col)) {
+    await db.execAsync(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+  }
+}
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -93,46 +105,99 @@ export function getDb(): Promise<SQLite.SQLiteDatabase> {
     dbPromise = (async () => {
       const db = await SQLite.openDatabaseAsync('repomangas.db');
       await db.execAsync(SCHEMA);
-      const v = (await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'))?.user_version ?? 0;
-      if (v < 3) {
-        const ec = await db.getAllAsync<{ name: string }>('PRAGMA table_info(editions)');
-        if (!ec.some((c) => c.name === 'status_jp')) await db.execAsync('ALTER TABLE editions ADD COLUMN status_jp TEXT');
-        if (!ec.some((c) => c.name === 'origin_lang')) await db.execAsync('ALTER TABLE editions ADD COLUMN origin_lang TEXT');
-        await db.execAsync("UPDATE editions SET status = CASE status WHEN 'En curso' THEN 'Abierta' WHEN 'Finalizada' THEN 'Cerrada' ELSE status END, scraped_at = 0; PRAGMA user_version = 3;");
-      }
+      let v = (await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'))?.user_version ?? 0;
+
       if (v < 2) {
-        const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(volumes)');
-        if (!cols.some((c) => c.name === 'is_pack')) await db.execAsync('ALTER TABLE volumes ADD COLUMN is_pack INTEGER NOT NULL DEFAULT 0');
-        // v1 scraped unedited volumes by mistake: drop untouched ones and force re-scrape
-        await db.execAsync('DELETE FROM volumes WHERE id NOT IN (SELECT volume_id FROM user_volume_state); UPDATE editions SET scraped_at = 0; PRAGMA user_version = 2;');
+        await ensureColumn(db, 'volumes', 'is_pack', 'INTEGER NOT NULL DEFAULT 0');
+        await db.execAsync(
+          'DELETE FROM volumes WHERE id NOT IN (SELECT volume_id FROM user_volume_state); UPDATE editions SET scraped_at = 0; PRAGMA user_version = 2;'
+        );
+        v = 2;
+      }
+      if (v < 3) {
+        await ensureColumn(db, 'editions', 'status_jp', 'TEXT');
+        await ensureColumn(db, 'editions', 'origin_lang', 'TEXT');
+        await db.execAsync(
+          "UPDATE editions SET status = CASE status WHEN 'En curso' THEN 'Abierta' WHEN 'Finalizada' THEN 'Cerrada' ELSE status END, scraped_at = 0; PRAGMA user_version = 3;"
+        );
+        v = 3;
       }
       if (v < 4) {
-        const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(volumes)');
-        if (!cols.some((c) => c.name === 'phase')) await db.execAsync('ALTER TABLE volumes ADD COLUMN phase INTEGER NOT NULL DEFAULT 0');
-        // re-scrape on next open so every volume gets its section (editado / preparación / no editado)
+        await ensureColumn(db, 'volumes', 'phase', 'INTEGER NOT NULL DEFAULT 0');
         await db.execAsync('UPDATE editions SET scraped_at = 0; PRAGMA user_version = 4;');
+        v = 4;
       }
       if (v < 5) {
-        // Deseos pasan a ser por colección: lo que tenía tomos deseados pasa a estar en deseos
-        await db.execAsync(`UPDATE editions SET followed = 1 WHERE id IN (SELECT v.edition_id FROM volumes v JOIN user_volume_state s ON s.volume_id = v.id WHERE s.wishlisted = 1);
-          UPDATE user_volume_state SET wishlisted = 0, tag = NULL; PRAGMA user_version = 5;`);
+        await db.execAsync(
+          `UPDATE editions SET followed = 1 WHERE id IN (
+             SELECT v.edition_id FROM volumes v JOIN user_volume_state s ON s.volume_id = v.id WHERE s.wishlisted = 1
+           );
+           UPDATE user_volume_state SET wishlisted = 0, tag = NULL;
+           PRAGMA user_version = 5;`
+        );
+        v = 5;
+      }
+      if (v < 6) {
+        await ensureColumn(db, 'volumes', 'release_date_approx', 'INTEGER NOT NULL DEFAULT 0');
+        // Refrescar formatos completos y fechas aproximadas al reabrir series activas sin perder datos del usuario
+        await db.execAsync(
+          `UPDATE editions SET scraped_at = 0 WHERE status IN ('Abierta', 'Desconocido', 'Pausada', 'Cancelada');
+           PRAGMA user_version = 6;`
+        );
+        v = 6;
       }
       await db.execAsync('CREATE INDEX IF NOT EXISTS idx_vol_ed_pack ON volumes(edition_id, is_pack, phase);');
       return db;
-    })();
+    })().catch((err) => {
+      dbPromise = null;
+      throw err;
+    });
   }
   return dbPromise;
 }
 
-// --- reactive invalidation ---
-let version = 0;
-const listeners = new Set<() => void>();
-export const dbSubscribe = (l: () => void) => {
-  listeners.add(l);
-  return () => listeners.delete(l);
+// --- channel-based reactive invalidation ---
+export type DbChannel = 'editions' | 'volumes' | 'releases' | 'authors' | 'publishers' | 'all';
+
+const ALL_CHANNELS: DbChannel[] = ['editions', 'volumes', 'releases', 'authors', 'publishers', 'all'];
+const versions: Record<DbChannel, number> = {
+  editions: 0,
+  volumes: 0,
+  releases: 0,
+  authors: 0,
+  publishers: 0,
+  all: 0,
 };
-export const dbVersion = () => version;
-export const bump = () => {
-  version++;
-  listeners.forEach((l) => l());
+const listeners: Record<DbChannel, Set<() => void>> = {
+  editions: new Set(),
+  volumes: new Set(),
+  releases: new Set(),
+  authors: new Set(),
+  publishers: new Set(),
+  all: new Set(),
 };
+
+export function dbSubscribe(channels: DbChannel[], listener: () => void) {
+  const unique = channels.length ? [...new Set(channels)] : (['all'] as DbChannel[]);
+  unique.forEach((c) => listeners[c].add(listener));
+  return () => {
+    unique.forEach((c) => listeners[c].delete(listener));
+  };
+}
+
+export function dbVersion(channels: DbChannel[]): number {
+  const unique = channels.length ? channels : (['all'] as DbChannel[]);
+  let sum = 0;
+  for (const c of unique) sum += versions[c];
+  return sum;
+}
+
+export function bump(...channels: DbChannel[]) {
+  const targets = !channels.length || channels.includes('all') ? ALL_CHANNELS : [...new Set([...channels, 'all' as DbChannel])];
+  const toNotify = new Set<() => void>();
+  for (const c of targets) {
+    versions[c]++;
+    listeners[c].forEach((l) => toNotify.add(l));
+  }
+  toNotify.forEach((l) => l());
+}
