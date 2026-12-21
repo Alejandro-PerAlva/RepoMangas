@@ -2,10 +2,17 @@ import { parseDocument } from 'htmlparser2';
 import { findAll, getChildren, textContent } from 'domutils';
 import type { AnyNode, Element } from 'domhandler';
 import type { LinkItem, ParsedEdition, ParsedRelease, ParsedVolume, PubStatus } from '../../types';
+import { codeFrom, codeToId } from './ids';
 
 export const BASE = 'https://www.listadomanga.es';
 
-// listadomanga pone una imagen "Portada censurada" en src y la real en data-portada (la cambia con JS).
+const isEl = (n: AnyNode): n is Element => n.type === 'tag' || n.type === 'script' || n.type === 'style';
+const hasClass = (e: Element, c: string) => (e.attribs.class ?? '').split(/\s+/).includes(c);
+const clean = (s: string) => s.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+const text = (n: AnyNode | AnyNode[]) => clean(textContent(n as AnyNode));
+const pad = (n: number) => String(n).padStart(2, '0');
+const all = (pred: (e: Element) => boolean, root: AnyNode[]) => findAll(pred, root);
+
 function coverOf(img: Element | undefined): string | null {
   if (!img) return null;
   const real = img.attribs['data-portada'];
@@ -24,8 +31,8 @@ export function volumeNumber(...texts: (string | undefined)[]): number | null {
     if (m) return parseInt(m[1], 10);
   }
   for (const t of cands) {
-    const all = [...t.matchAll(/n\.?[\u00ba\u00b0o]\.?\s*(\d+)/gi)];
-    if (all.length) return parseInt(all[all.length - 1][1], 10);
+    const found = [...t.matchAll(/n\.?[\u00ba\u00b0o]\.?\s*(\d+)/gi)];
+    if (found.length) return parseInt(found[found.length - 1][1], 10);
   }
   return null;
 }
@@ -35,30 +42,19 @@ const MONTHS: Record<string, number> = {
   septiembre: 9, setiembre: 9, octubre: 10, noviembre: 11, diciembre: 12,
 };
 
-const isEl = (n: AnyNode): n is Element => n.type === 'tag' || n.type === 'script' || n.type === 'style';
-const hasClass = (e: Element, c: string) => (e.attribs.class ?? '').split(/\s+/).includes(c);
-const clean = (s: string) => s.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
-const text = (n: AnyNode | AnyNode[]) => clean(textContent(n as AnyNode));
-const idFrom = (href: string | undefined, re: RegExp) => {
-  const m = href?.match(re);
-  return m ? parseInt(m[1], 10) : null;
-};
-const pad = (n: number) => String(n).padStart(2, '0');
-
 export interface ParsedDateInfo {
   iso: string;
   approx: boolean;
 }
 
-/** "Octubre 2002" (approx=true) | "15 Octubre 2002" (approx=false) | "Lunes, 2 Noviembre 2026" -> { iso, approx } */
+/** "Octubre 2002" (approx) | "15 Octubre 2002" | "Lunes, 2 de Noviembre de 2026" -> { iso, approx } */
 export function parseSpanishDateInfo(s: string): ParsedDateInfo | null {
   const m = s.toLowerCase().match(/(?:(\d{1,2})\s+(?:de\s+)?)?([a-záéíóú]+)\s+(?:de\s+)?(\d{4})/);
   if (!m) return null;
   const mo = MONTHS[m[2]];
   if (!mo) return null;
   const approx = !m[1];
-  const day = m[1] ? parseInt(m[1], 10) : 1;
-  return { iso: `${m[3]}-${pad(mo)}-${pad(day)}`, approx };
+  return { iso: `${m[3]}-${pad(mo)}-${pad(m[1] ? parseInt(m[1], 10) : 1)}`, approx };
 }
 
 export function parseSpanishDate(s: string): string | null {
@@ -74,164 +70,157 @@ function parseStatus(s: string): PubStatus {
   return 'Desconocido';
 }
 
-/** Normalizes edition format without truncating descriptive variants like "Rústica con sobrecubierta". */
+/** "Tomo (115x170) rústica (tapa blanda) con sobrecubierta" -> "Rústica con sobrecubierta". */
 export function normalizeFormat(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  const base = clean(raw.replace(/\s*\(.*$/, '').replace(/[,;].*$/, ''));
+  const base = clean(
+    raw
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/^\s*(tomos?|volumen(es)?)\b/i, ' ')
+      .replace(/[,;].*$/, ''),
+  );
   if (!base) return null;
-  const lower = base.toLowerCase();
-  if (lower.startsWith('rústica con sobrecubierta') || lower.startsWith('rustica con sobrecubierta')) return 'Rústica con sobrecubierta';
-  if (lower.startsWith('rústica sin sobrecubierta') || lower.startsWith('rustica sin sobrecubierta')) return 'Rústica sin sobrecubierta';
-  if (lower.startsWith('rústica con solapas') || lower.startsWith('rustica con solapas')) return 'Rústica con solapas';
-  if (lower.startsWith('cartoné') || lower.startsWith('cartone') || lower.startsWith('tapa dura')) return 'Cartoné';
-  if (lower.startsWith('rústica') || lower.startsWith('rustica') || lower.startsWith('tapa blanda')) return 'Rústica';
-  if (lower.startsWith('grapa')) return 'Grapa';
-  if (lower.startsWith('flexibook')) return 'Flexibook';
+  const l = base.toLowerCase().replace(/\u00fa/g, 'u');
+  if (l.includes('rustica con sobrecubierta')) return 'Rústica con sobrecubierta';
+  if (l.includes('rustica sin sobrecubierta')) return 'Rústica sin sobrecubierta';
+  if (l.includes('rustica con solapas')) return 'Rústica con solapas';
+  if (l.includes('cartone') || l.includes('tapa dura')) return 'Cartoné';
+  if (l.includes('rustica') || l.includes('tapa blanda')) return 'Rústica';
+  if (l.includes('grapa')) return 'Grapa';
+  if (l.includes('flexibook')) return 'Flexibook';
   return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
-/** Splits a td's children into segments separated by <br>. */
-function segments(td: Element): AnyNode[][] {
-  const segs: AnyNode[][] = [[]];
-  for (const c of getChildren(td)) {
-    if (isEl(c) && c.name === 'br') segs.push([]);
-    else segs[segs.length - 1].push(c);
-  }
-  return segs;
+interface Field {
+  text: string;
+  links: { href: string; text: string }[];
 }
 
-export function parseEdition(html: string, id: number): ParsedEdition | null {
+/** Fichas nuevas: <div><dt>Etiqueta</dt><dd>Valor</dd></div>. */
+function readFields(root: AnyNode[]): Record<string, Field> {
+  const fields: Record<string, Field> = {};
+  for (const dt of all((e) => e.name === 'dt', root)) {
+    const parent = dt.parent as Element | null;
+    const dd = parent ? getChildren(parent).find((c): c is Element => isEl(c) && c.name === 'dd') : undefined;
+    if (!dd) continue;
+    const links = all((e) => e.name === 'a' && !!e.attribs.href, [dd]).map((a) => ({ href: a.attribs.href, text: text(a) }));
+    fields[text(dt)] = { text: text(dd), links };
+  }
+  return fields;
+}
+
+export function parseEdition(html: string, code: string): ParsedEdition | null {
   const doc = parseDocument(html);
-  const h1 = findAll((e) => e.name === 'h1', doc.children).find((h) => text(h) !== '' && !text(h).startsWith('Calendario'));
+  const article = all((e) => e.name === 'article' && hasClass(e, 'ficha-coleccion'), doc.children)[0];
+  const scope: AnyNode[] = article ? [article] : doc.children;
+  const h1 = all((e) => e.name === 'h1', scope).find((h) => text(h) !== '');
   if (!h1) return null;
   const name = text(h1);
   const work_title = name.replace(/\s*\(.*$/, '').trim() || name;
 
-  // info cell = td.izq that contains h1
-  const info = findAll((e) => e.name === 'td' && hasClass(e, 'izq'), doc.children).find(
-    (td) => findAll((e) => e === h1, [td]).length > 0
-  );
-  const fields: Record<string, { text: string; links: { href: string; text: string }[] }> = {};
-  if (info) {
-    let cur: string | null = null;
-    for (const c of getChildren(info)) {
-      if (isEl(c) && c.name === 'b') {
-        cur = text(c).replace(/:$/, '');
-        fields[cur] = { text: '', links: [] };
-      } else if (isEl(c) && c.name === 'br') cur = null;
-      else if (cur) {
-        fields[cur].text += isEl(c) ? textContent(c) : ((c as { data?: string }).data ?? '');
-        if (isEl(c) && c.name === 'a' && c.attribs.href) fields[cur].links.push({ href: c.attribs.href, text: text(c) });
-      }
-    }
-  }
-  const f = (k: string) => {
+  const fields = readFields(scope);
+  const f = (k: string): Field | null => {
     const key = Object.keys(fields).find((x) => x.toLowerCase().startsWith(k.toLowerCase()));
-    return key ? { ...fields[key], text: clean(fields[key].text) } : null;
+    return key ? fields[key] : null;
   };
 
   const authors: ParsedEdition['authors'] = [];
   for (const role of ['Guion', 'Dibujo', 'Autor']) {
     f(role)?.links.forEach((l) => {
-      const aid = idFrom(l.href, /autor\.php\?id=(\d+)/);
-      if (aid && !authors.some((a) => a.id === aid && a.role === role)) authors.push({ id: aid, name: l.text, role });
+      const ac = l.href.includes('/autor/') ? codeFrom(l.href) : null;
+      if (ac && !authors.some((a) => a.code === ac && a.role === role)) {
+        authors.push({ id: codeToId(ac), code: ac, name: l.text, role });
+      }
     });
   }
   const pub = f('Editorial espa');
-  const pubLink = pub?.links.find((l) => /editorial\.php/.test(l.href));
-  const col = f('Colecci');
+  const pubLink = pub?.links.find((l) => l.href.includes('/editorial/'));
+  const pubCode = pubLink ? codeFrom(pubLink.href) : null;
+  const sello = f('Sello editorial') ?? f('Colecci');
   const fmt = f('Formato');
-  const sizeM = fmt?.text.match(/\((\d+\s*x\s*\d+)\)/);
+  const sizeM = fmt?.text.match(/\((\d+\s*x\s*\d+)\)/i);
   const numFields = Object.keys(fields).filter((k) => /^números en /i.test(k));
   const isLocal = (k: string) => /castellano|catal|gallego|euskera|valenci/i.test(k);
   const esKey = numFields.find(isLocal);
   const jpKey = numFields.find((k) => !isLocal(k));
-  const esF = esKey ? f(esKey) : null;
-  const jpF = jpKey ? f(jpKey) : null;
+  const esF = esKey ? fields[esKey] : null;
+  const jpF = jpKey ? fields[jpKey] : null;
   const jp = jpF?.text.match(/\d+/);
   const es = esF?.text.match(/\d+/);
 
+  // ---- tomos: h2 de sección + li.tarjeta-numero ----
   const volumes: ParsedVolume[] = [];
   type Sec = 'regular' | 'pack' | 'skip';
   let sec: Sec = 'skip';
   let phase = 0; // 0 editado · 1 en preparación · 2 no editado
-  const nodes = findAll(
-    (e) =>
-      e.name === 'h2' ||
-      (e.name === 'td' && hasClass(e, 'cen') && findAll((x) => x.name === 'img' && hasClass(x, 'portada'), getChildren(e)).length > 0),
-    doc.children
-  );
   let idx = 0;
-  for (const td of nodes) {
-    if (td.name === 'h2') {
-      const h = text(td).toLowerCase();
-      if (h.startsWith('n\u00fameros editados') || h.startsWith('n\u00fameros en preparaci') || h.startsWith('n\u00fameros no editados')) {
-        phase = h.startsWith('n\u00fameros editados') ? 0 : h.startsWith('n\u00fameros en preparaci') ? 1 : 2;
+  const nodes = all((e) => e.name === 'h2' || (e.name === 'li' && hasClass(e, 'tarjeta-numero')), doc.children);
+  for (const n of nodes) {
+    if (n.name === 'h2') {
+      const h = text(n).toLowerCase();
+      if (h.startsWith('números editados') || h.startsWith('números en preparaci') || h.startsWith('números no editados')) {
+        phase = h.startsWith('números editados') ? 0 : h.startsWith('números en preparaci') ? 1 : 2;
         sec = /\((ediciones especiales|packs?|portadas alternativas)/.test(h) ? 'pack' : 'regular';
       } else sec = 'skip';
       continue;
     }
-    if (sec === 'skip') continue;
-    const img = findAll((x) => x.name === 'img' && hasClass(x, 'portada'), getChildren(td))[0];
-    const lines = segments(td).map((sg) => clean(sg.map((n) => textContent(n)).join(''))).filter(Boolean);
-    const title = lines[0] ?? (img.attribs.alt ?? '');
-    const parsedNum = volumeNumber(title, img.attribs.alt);
+    if (sec !== 'regular') continue;
+    const img = all((x) => x.name === 'img' && hasClass(x, 'portada'), [n])[0];
+    if (!img) continue;
+    const title = clean(img.attribs.alt ?? '');
+    const badge = all((x) => x.name === 'span' && hasClass(x, 'insignia-numero'), [n])[0];
+    const badgeNum = badge ? parseInt(text(badge), 10) : NaN;
     let pages: number | null = null;
     let price: number | null = null;
     let date: string | null = null;
-    let dateApprox = 0;
-    const extra: string[] = [];
-    for (const l of lines.slice(1)) {
-      const pm = l.match(/(\d+)\s*p[a\u00e1]g/i);
-      const pr = l.match(/([\d.]+,\d{1,2}|\d+\.\d{1,2}|\d+)\s*\u20ac/);
+    let approx = 0;
+    for (const p of all((x) => x.name === 'p', [n])) {
+      const t = text(p);
+      const pm = t.match(/(\d+)\s*p[aá]g/i);
+      const pr = t.match(/([\d.]+,\d{1,2}|\d+\.\d{1,2}|\d+)\s*€/);
+      const fp = all((x) => x.name === 'a' && hasClass(x, 'fecha-periodo'), [p])[0];
+      const tm = all((x) => x.name === 'time' && !!x.attribs.datetime, [p])[0];
       if (pm) pages = parseInt(pm[1], 10);
-      else if (pr) {
-        const rawPrice = pr[1].includes(',') ? pr[1].replace(/\./g, '').replace(',', '.') : pr[1];
-        price = parseFloat(rawPrice);
+      else if (pr) price = parseFloat(pr[1].includes(',') ? pr[1].replace(/\./g, '').replace(',', '.') : pr[1]);
+      else if (fp?.attribs['data-anio'] && fp.attribs['data-mes']) {
+        date = `${fp.attribs['data-anio']}-${pad(parseInt(fp.attribs['data-mes'], 10))}-01`;
+        approx = 1;
+      } else if (tm) {
+        date = tm.attribs.datetime.slice(0, 10);
       } else {
-        const di = parseSpanishDateInfo(l);
-        if (di) {
-          date = di.iso;
-          dateApprox = di.approx ? 1 : 0;
-        } else {
-          extra.push(l);
-        }
+        const di = parseSpanishDateInfo(t);
+        if (di) { date = di.iso; approx = di.approx ? 1 : 0; }
       }
     }
-    const isPack = sec === 'pack' || /\b(pack|cofre|estuche|box\s?set|pack de inicio)\b/i.test(title + ' ' + extra.join(' '));
-    if (isPack) continue;
-    const number = parsedNum ?? ++idx;
+    if (/\b(pack|cofre|estuche|box\s?set)\b/i.test(title)) continue;
+    const number = Number.isFinite(badgeNum) ? badgeNum : (volumeNumber(title) ?? ++idx);
     idx = Math.max(idx, number);
     volumes.push({
-      number,
-      title,
-      release_date: date,
-      release_date_approx: dateApprox,
-      price,
-      pages,
-      cover_url: coverOf(img),
-      is_pack: 0,
-      phase,
+      number, title: title || `${work_title} nº ${number}`, release_date: date, release_date_approx: approx,
+      price, pages, cover_url: coverOf(img), is_pack: 0, phase,
     });
   }
-  // Red de seguridad: si casi todos los tomos comparten número, la extracción falló -> orden de la página.
   if (volumes.length > 2 && new Set(volumes.map((v) => v.number)).size * 2 < volumes.length) {
-    volumes.forEach((v, i) => {
-      v.number = i + 1;
-    });
+    volumes.forEach((v, i) => { v.number = i + 1; });
+  }
+  const seen = new Set<number>();
+  const vols = volumes.filter((v) => (seen.has(v.number) ? false : (seen.add(v.number), true)));
+
+  // ---- sinopsis: contenido tras el h2 "Sinopsis de ..." hasta el siguiente h2 ----
+  let synText = '';
+  const synH = all((e) => e.name === 'h2' && text(e).startsWith('Sinopsis de'), doc.children)[0];
+  if (synH) {
+    const parts: string[] = [];
+    for (let s = synH.next; s && !(isEl(s) && s.name === 'h2'); s = s.next) parts.push(text(s));
+    synText = clean(parts.join(' '));
   }
 
-  const synH = findAll((e) => e.name === 'h2' && text(e).startsWith('Sinopsis de'), doc.children)[0];
-  const synText = synH?.parent ? text((synH.parent as Element).children.filter((c) => c !== synH)).trim() : '';
-
-  const vols = dedupe(volumes);
-  const edited = vols.filter((v) => !v.is_pack && v.phase === 0).length;
-  const pending = vols.filter((v) => !v.is_pack && v.phase > 0).length;
+  const edited = vols.filter((v) => v.phase === 0).length;
+  const pending = vols.filter((v) => v.phase > 0).length;
   const total_jp = jp ? parseInt(jp[0], 10) : null;
   const siteEs = esF ? parseStatus(esF.text) : 'Desconocido';
   const status_jp = jpF ? parseStatus(jpF.text) : null;
 
-  // Respetar siempre Cancelada y Pausada explícitas en España antes de aplicar heurísticas de Abierta/Cerrada
   let status: PubStatus = siteEs;
   if (siteEs !== 'Cancelada' && siteEs !== 'Pausada' && (edited > 0 || pending > 0)) {
     if (pending > 0) status = 'Abierta';
@@ -241,14 +230,15 @@ export function parseEdition(html: string, id: number): ParsedEdition | null {
   }
 
   return {
-    id,
+    id: codeToId(code),
+    code,
     name,
     work_title,
     original_title: f('Título original')?.text ?? null,
     authors,
-    publisher_id: pubLink ? idFrom(pubLink.href, /id=(\d+)/) : null,
+    publisher_id: pubCode ? codeToId(pubCode) : null,
     publisher: pub ? (pubLink?.text ?? pub.text) : null,
-    genre: col ? (col.links[0]?.text ?? col.text) : null,
+    genre: sello ? (sello.links[0]?.text ?? sello.text) || null : null,
     format: normalizeFormat(fmt?.text),
     size: sizeM ? sizeM[1].replace(/\s/g, '') : null,
     reading_dir: f('Sentido')?.text ?? null,
@@ -262,69 +252,75 @@ export function parseEdition(html: string, id: number): ParsedEdition | null {
   };
 }
 
-function dedupe(v: ParsedVolume[]): ParsedVolume[] {
-  const seen = new Set<number>();
-  return v.filter((x) => (seen.has(x.number) ? false : (seen.add(x.number), true)));
-}
-
-/** calendario.php?mes=&ano= -> exact release dates grouped by publisher */
+/** /calendario/AAAA/MM -> lanzamientos con fecha exacta agrupados por editorial. */
 export function parseCalendar(html: string): ParsedRelease[] {
   const doc = parseDocument(html);
-  const nodes = findAll(
-    (e) => e.name === 'h2' || (e.name === 'div' && hasClass(e, 'rotulo')) || e.name === 'a',
-    doc.children
-  );
   const out: ParsedRelease[] = [];
-  let publisher = '';
-  let publisherId: number | null = null;
-  let date: string | null = null;
-  for (const n of nodes) {
-    if (n.name === 'h2') {
-      publisher = text(n);
-      date = null; // evitar fuga de fecha de la editorial anterior
-      const pa = findAll((x) => x.name === 'a', getChildren(n))[0];
-      publisherId = idFrom(pa?.attribs.href, /editorial=(\d+)/);
-    } else if (n.name === 'div') {
-      const t = text(n);
-      if (/\d{1,2}\s+\p{L}+\s+\d{4}/u.test(t)) date = parseSpanishDate(t);
-    } else if (date) {
-      const eid = idFrom(n.attribs.href, /^\/coleccion\.php\?id=(\d+)/);
-      const img = findAll((x) => x.name === 'img', getChildren(n))[0];
-      if (eid && img) {
-        const title = clean(img.attribs.alt ?? '');
-        out.push({
-          edition_id: eid,
-          title,
-          number: volumeNumber(title),
-          date,
-          publisher,
-          publisher_id: publisherId,
-          cover_url: coverOf(img),
-        });
-      }
+  for (const section of all((e) => e.name === 'section' && hasClass(e, 'bloque-editorial'), doc.children)) {
+    const h2 = all((e) => e.name === 'h2', [section])[0];
+    const pubA = h2 ? all((e) => e.name === 'a', [h2])[0] : undefined;
+    const publisher = h2 ? text(h2) : '';
+    const pubCode = codeFrom(pubA?.attribs.href);
+    const dateEl = all((e) => e.name === 'time' && !!e.attribs.datetime, [section])[0];
+    const rawDate = dateEl?.attribs.datetime.trim() ?? '';
+    // Algunas editoriales solo publican mes ("2026-12"): se normaliza al día 1.
+    const date = /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(0, 10) : /^\d{4}-\d{2}$/.test(rawDate) ? `${rawDate}-01` : null;
+    if (!date) continue;
+    for (const li of all((e) => e.name === 'li' && hasClass(e, 'tarjeta-numero'), [section])) {
+      const a = all((e) => e.name === 'a' && (e.attribs.href ?? '').startsWith('/coleccion/'), [li])[0];
+      const code = codeFrom(a?.attribs.href);
+      const img = all((e) => e.name === 'img', [li])[0];
+      if (!code || !img) continue;
+      const title = clean(img.attribs.alt ?? a?.attribs['aria-label'] ?? '');
+      const badge = all((e) => e.name === 'span' && hasClass(e, 'insignia-numero'), [li])[0];
+      const bn = badge ? parseInt(text(badge), 10) : NaN;
+      out.push({
+        edition_code: code,
+        edition_id: codeToId(code),
+        title,
+        number: Number.isFinite(bn) ? bn : volumeNumber(title),
+        date,
+        publisher,
+        publisher_id: pubCode ? codeToId(pubCode) : null,
+        cover_url: coverOf(img),
+      });
     }
   }
   return out;
 }
 
-/** autor.php / editorial.php -> list of editions */
+/** autor / editorial / resultados de colecciones -> lista de colecciones. */
 export function parseCollectionLinks(html: string): { title: string | null; items: LinkItem[] } {
   const doc = parseDocument(html);
-  const h1 = findAll((e) => e.name === 'h1', doc.children).map(text).find((t) => t && !t.startsWith('Calendario')) ?? null;
-  const items = new Map<number, LinkItem>();
-  for (const a of findAll((e) => e.name === 'a', doc.children)) {
-    const eid = idFrom(a.attribs.href, /^\/coleccion\.php\?id=(\d+)/);
-    if (!eid) continue;
-    const img = findAll((x) => x.name === 'img', getChildren(a))[0];
-    const name = clean(text(a) || img?.attribs.alt || '');
-    const prev = items.get(eid);
-    if (!prev || (!prev.cover_url && img)) {
-      items.set(eid, {
-        id: eid,
-        name: name || prev?.name || '',
-        cover_url: coverOf(img) ?? prev?.cover_url ?? null,
-      });
+  const title = all((e) => e.name === 'h1', doc.children).map(text).find(Boolean) ?? null;
+  const items = new Map<string, LinkItem>();
+  for (const a of all((e) => e.name === 'a' && /^\/coleccion\/[^/?#]+$/.test(e.attribs.href ?? ''), doc.children)) {
+    const code = codeFrom(a.attribs.href);
+    if (!code) continue;
+    const img = all((x) => x.name === 'img', getChildren(a))[0];
+    const name = clean(text(a) || img?.attribs.alt || a.attribs['aria-label'] || '');
+    const prev = items.get(code);
+    if (!prev) {
+      items.set(code, { id: codeToId(code), code, name, cover_url: coverOf(img) });
+    } else {
+      if (!prev.name && name) prev.name = name;
+      if (!prev.cover_url && img) prev.cover_url = coverOf(img);
     }
   }
-  return { title: h1, items: [...items.values()].filter((i) => i.name) };
+  return { title, items: [...items.values()].filter((i) => i.name) };
+}
+
+/** Resultados de búsqueda de autores (`seccion=autores`). */
+export function parseSearchAuthors(html: string): LinkItem[] {
+  const doc = parseDocument(html);
+  const out = new Map<string, LinkItem>();
+  for (const a of all((e) => e.name === 'a' && /^\/autor\/[^/?#]+$/.test(e.attribs.href ?? ''), doc.children)) {
+    const code = codeFrom(a.attribs.href);
+    if (!code || out.has(code)) continue;
+    const nm = all((e) => e.name === 'span' && hasClass(e, 'fila-resultado-nombre'), [a])[0];
+    const img = all((e) => e.name === 'img', [a])[0];
+    const name = clean(nm ? text(nm) : img?.attribs.alt ?? text(a));
+    if (name) out.set(code, { id: codeToId(code), code, name, cover_url: null });
+  }
+  return [...out.values()];
 }

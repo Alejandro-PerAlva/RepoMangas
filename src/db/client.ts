@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS editions (
   status_jp TEXT,
   origin_lang TEXT,
   followed INTEGER NOT NULL DEFAULT 0,
-  scraped_at INTEGER NOT NULL DEFAULT 0
+  scraped_at INTEGER NOT NULL DEFAULT 0,
+  code TEXT
 );
 CREATE TABLE IF NOT EXISTS volumes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -89,6 +90,18 @@ CREATE INDEX IF NOT EXISTS idx_vol_ed ON volumes(edition_id);
 CREATE INDEX IF NOT EXISTS idx_rel_date ON releases(date);
 CREATE INDEX IF NOT EXISTS idx_rel_ed_date ON releases(edition_id, date);
 CREATE INDEX IF NOT EXISTS idx_uvs_owned_read ON user_volume_state(owned, read);
+`;
+
+/** Limpia cachés con ids de la web antigua (autores, editoriales, calendario) y fuerza re-descarga de fichas. */
+export const LEGACY_RESET_SQL = `
+DELETE FROM work_authors;
+DELETE FROM authors;
+DELETE FROM publishers;
+DELETE FROM author_editions;
+DELETE FROM publisher_editions;
+DELETE FROM releases;
+DELETE FROM meta WHERE key LIKE 'rel_%';
+UPDATE editions SET publisher_id = NULL, scraped_at = 0;
 `;
 
 async function ensureColumn(db: SQLite.SQLiteDatabase, table: string, col: string, ddl: string) {
@@ -146,7 +159,15 @@ export function getDb(): Promise<SQLite.SQLiteDatabase> {
         );
         v = 6;
       }
+      if (v < 7) {
+        // Rediseño de listadomanga.es: los ids numéricos antiguos ya no existen (ahora hay un código por entidad).
+        // Las ediciones del usuario conservan su id y reciben su `code` al re-descargarse; el resto son cachés regenerables.
+        await ensureColumn(db, 'editions', 'code', 'TEXT');
+        await db.execAsync(`${LEGACY_RESET_SQL} PRAGMA user_version = 7;`);
+        v = 7;
+      }
       await db.execAsync('CREATE INDEX IF NOT EXISTS idx_vol_ed_pack ON volumes(edition_id, is_pack, phase);');
+      await db.execAsync('CREATE INDEX IF NOT EXISTS idx_ed_code ON editions(code);');
       return db;
     })().catch((err) => {
       dbPromise = null;

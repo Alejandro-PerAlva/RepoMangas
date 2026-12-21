@@ -1,4 +1,4 @@
-import { bump, getDb } from './client';
+import { LEGACY_RESET_SQL, bump, getDb } from './client';
 import { ALL_RESTORE_TABLES, BACKUP_TABLES_V2, inspectBackup, parseAndNormalizeBackup } from './backup';
 import type {
   ContinueItem, EditionSummary, LinkItem, ParsedEdition, ParsedRelease, ReleaseItem, Stats, Volume, WishlistVolume,
@@ -139,11 +139,14 @@ export async function listWishlist(): Promise<WishlistVolume[]> {
 const outCondition = (today: string) =>
   `v.phase = 0 AND (v.release_date IS NULL OR v.release_date_approx = 1 OR v.release_date <= '${today}')`;
 
-export async function saveEdition(p: ParsedEdition): Promise<number[]> {
+export async function saveEdition(p: ParsedEdition, knownId?: number): Promise<number[]> {
   const db = await getDb();
   const newVolumeIds: number[] = [];
   const key = p.work_title.trim().toLowerCase();
   await db.withTransactionAsync(async () => {
+    // La fila existente (por código, o la que se está refrescando con id antiguo) conserva su id y todo el progreso del usuario.
+    const byCode = await db.getFirstAsync<{ id: number }>('SELECT id FROM editions WHERE code = ?', p.code);
+    const edId = byCode?.id ?? knownId ?? p.id;
     await db.runAsync(
       `INSERT INTO works (key, title, original_title, genre, synopsis) VALUES (?,?,?,?,?)
        ON CONFLICT(key) DO UPDATE SET original_title = COALESCE(excluded.original_title, original_title),
@@ -160,17 +163,17 @@ export async function saveEdition(p: ParsedEdition): Promise<number[]> {
       await db.runAsync('INSERT OR IGNORE INTO work_authors (work_id, author_id, role) VALUES (?,?,?)', workId, a.id, a.role);
     }
     await db.runAsync(
-      `INSERT INTO editions (id, work_id, name, publisher_id, publisher, format, size, reading_dir, status, total_jp, total_es, status_jp, origin_lang, scraped_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      `INSERT INTO editions (id, work_id, name, publisher_id, publisher, format, size, reading_dir, status, total_jp, total_es, status_jp, origin_lang, scraped_at, code)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(id) DO UPDATE SET work_id=excluded.work_id, name=excluded.name, publisher_id=excluded.publisher_id,
          publisher=excluded.publisher, format=excluded.format, size=excluded.size, reading_dir=excluded.reading_dir,
          status=excluded.status, total_jp=excluded.total_jp, total_es=excluded.total_es, status_jp=excluded.status_jp,
-         origin_lang=excluded.origin_lang, scraped_at=excluded.scraped_at`,
-      p.id, workId, p.name, p.publisher_id, p.publisher, p.format, p.size, p.reading_dir, p.status,
-      p.total_jp, p.total_es, p.status_jp, p.origin_lang, now()
+         origin_lang=excluded.origin_lang, scraped_at=excluded.scraped_at, code=excluded.code`,
+      edId, workId, p.name, p.publisher_id, p.publisher, p.format, p.size, p.reading_dir, p.status,
+      p.total_jp, p.total_es, p.status_jp, p.origin_lang, now(), p.code
     );
     const known = new Set(
-      (await db.getAllAsync<{ number: number }>('SELECT number FROM volumes WHERE edition_id = ?', p.id)).map((r) => r.number)
+      (await db.getAllAsync<{ number: number }>('SELECT number FROM volumes WHERE edition_id = ?', edId)).map((r) => r.number)
     );
     const scrapedNumbers: number[] = [];
     for (const v of p.volumes) {
@@ -181,7 +184,7 @@ export async function saveEdition(p: ParsedEdition): Promise<number[]> {
          ON CONFLICT(edition_id, number) DO UPDATE SET title=excluded.title, release_date=excluded.release_date,
            release_date_approx=excluded.release_date_approx, price=excluded.price, pages=excluded.pages,
            cover_url=excluded.cover_url, is_pack=excluded.is_pack, phase=excluded.phase`,
-        p.id, v.number, v.title, v.release_date, v.release_date_approx, v.price, v.pages, v.cover_url, v.is_pack, v.phase
+        edId, v.number, v.title, v.release_date, v.release_date_approx, v.price, v.pages, v.cover_url, v.is_pack, v.phase
       );
       if (!known.has(v.number) && !v.is_pack && v.phase === 0) newVolumeIds.push(r.lastInsertRowId);
     }
@@ -194,12 +197,41 @@ export async function saveEdition(p: ParsedEdition): Promise<number[]> {
            AND NOT EXISTS (
              SELECT 1 FROM user_volume_state s WHERE s.volume_id = volumes.id AND (s.owned = 1 OR s.read = 1)
            )`,
-        p.id, ...scrapedNumbers
+        edId, ...scrapedNumbers
       );
     }
   });
   bump('editions', 'volumes', 'authors', 'publishers');
   return newVolumeIds;
+}
+
+/** Código de la web de una edición guardada (null = id antiguo aún sin resolver; undefined = no está en la BD). */
+export async function getEditionKey(id: number): Promise<{ code: string | null } | null> {
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const db = await getDb();
+  return db.getFirstAsync<{ code: string | null }>('SELECT code FROM editions WHERE id = ?', id);
+}
+
+/** Ediciones guardadas con id de la web antigua: se re-descargan para obtener su código sin perder datos. */
+export async function legacyEditionIds(): Promise<number[]> {
+  const db = await getDb();
+  return (await db.getAllAsync<{ id: number }>('SELECT id FROM editions WHERE code IS NULL')).map((r) => r.id);
+}
+
+/** Para cada código devuelve el id de la edición ya guardada (id antiguo incluido) o null si no existe. */
+export async function idsForCodes(codes: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const list = [...new Set(codes)];
+  if (!list.length) return out;
+  const db = await getDb();
+  for (let i = 0; i < list.length; i += 200) {
+    const chunk = list.slice(i, i + 200);
+    const rows = await db.getAllAsync<{ id: number; code: string }>(
+      `SELECT id, code FROM editions WHERE code IN (${placeholders(chunk.length)})`, ...chunk
+    );
+    rows.forEach((r) => out.set(r.code, r.id));
+  }
+  return out;
 }
 
 // Reference counter for open Edition screens to avoid purging an edition open in another stack entry
@@ -581,6 +613,9 @@ export async function importAll(json: string) {
       }
     }
   });
+  // Copias de seguridad con ediciones de la web antigua (sin código): regenerar cachés con los ids nuevos
+  const legacy = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) n FROM editions WHERE code IS NULL');
+  if (legacy && legacy.n > 0) await db.execAsync(LEGACY_RESET_SQL);
   bump('all');
 }
 

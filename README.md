@@ -18,7 +18,7 @@ npx expo start --android
 
 ## APK
 - `releases/Mangas-arm64.apk` (v1.2 anterior)
-- `releases/Mangas-v2.0-arm64.apk` (v2.0 nueva)
+- `releases/Mangas-v2.0-arm64.apk` (v2.0)`n- `releases/Mangas-v2.1-arm64.apk` (v2.1, compatible con el rediseño de listadomanga.es)
 
 Build local:
 ```bash

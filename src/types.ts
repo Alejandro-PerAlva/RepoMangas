@@ -79,10 +79,11 @@ export interface ParsedVolume {
 
 export interface ParsedEdition {
   id: number;
+  code: string;
   name: string;
   work_title: string;
   original_title: string | null;
-  authors: { id: number; name: string; role: string }[];
+  authors: { id: number; code: string; name: string; role: string }[];
   publisher_id: number | null;
   publisher: string | null;
   genre: string | null;
@@ -99,6 +100,7 @@ export interface ParsedEdition {
 }
 
 export interface ParsedRelease {
+  edition_code: string;
   edition_id: number;
   title: string;
   number: number | null;
@@ -110,6 +112,7 @@ export interface ParsedRelease {
 
 export interface LinkItem {
   id: number;
+  code?: string;
   name: string;
   cover_url: string | null;
 }

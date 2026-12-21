@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { C } from '../src/theme';
 import { getDb } from '../src/db/client';
 import { purgeUnusedEditions } from '../src/db/repo';
-import { syncNovedades } from '../src/services/scraper';
+import { resolveLegacyEditions, syncNovedades } from '../src/services/scraper';
 import { ErrorBoundary } from '../src/components/ui';
 
 export default function RootLayout() {
@@ -14,7 +14,11 @@ export default function RootLayout() {
   const padded = { backgroundColor: C.bg, paddingBottom: insets.bottom };
 
   useEffect(() => {
-    getDb().then(() => purgeUnusedEditions()).then(() => syncNovedades()).catch(() => {});
+    getDb()
+      .then(() => purgeUnusedEditions())
+      .then(() => resolveLegacyEditions())
+      .then(() => syncNovedades())
+      .catch(() => {});
   }, []);
 
   return (
