@@ -21,6 +21,7 @@ npx expo start --android
 - `releases/Mangas-v2.0-arm64.apk` (v2.0)
 - `releases/Mangas-v2.1-arm64.apk` (v2.1, compatible con el rediseño de listadomanga.es)
 - `releases/Mangas-v2.2-arm64.apk` (v2.2, rediseño visual y técnico, SQLite v8)
+- `releases/Mangas-v3.0-arm64.apk` (v3.0, rework visual editorial obsidiana, rejilla de portadas, cabecera Hero y fix táctil de Tengo)
 
 Build local (conservando `android/app/debug.keystore` para actualizar sin desinstalar):
 ```bash

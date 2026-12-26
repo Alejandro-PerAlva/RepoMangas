@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
+import { Image } from 'expo-image';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '../../src/db/useQuery';
 import * as repo from '../../src/db/repo';
 import { ensureEdition, ensureAuthor, scrapeEdition } from '../../src/services/scraper';
@@ -10,16 +12,16 @@ import { VolumeSheet } from '../../src/components/VolumeSheet';
 import {
   ActionSheet,
   Btn,
-  Chip,
   Cover,
+  Divider,
   Empty,
   ErrorBanner,
   ProgressBar,
   SectionTitle,
-  StatusPill,
+  statusColor,
   type SheetAction,
 } from '../../src/components/ui';
-import { C, S, T } from '../../src/theme';
+import { C, R, S, T } from '../../src/theme';
 import { formatOriginRegion, isComplete, isOut, progress } from '../../src/lib/filters';
 import { useToday } from '../../src/lib/useToday';
 import { thump, tap } from '../../src/lib/actions';
@@ -101,7 +103,6 @@ export default function EditionScreen() {
           repo.purgeEditionIfUnused(id).catch(() => {});
           return;
         }
-        // refresh ongoing series in the background when stored data is older than 3 days
         const m = await repo.getEditionMeta(id);
         if (!force && m && Date.now() - m.scraped_at > 3 * 86400_000) {
           scrapeEdition(id).catch(() => {});
@@ -143,7 +144,10 @@ export default function EditionScreen() {
 
   const onLong = useCallback(
     (v: Volume) => {
-      if (!isOut(v, today)) return;
+      if (!isOut(v, today)) {
+        Alert.alert('Aún no disponible', 'Solo puedes marcar como «Tengo» tomos ya publicados.');
+        return;
+      }
       thump();
       repo.setVolumeFlag(v.id, 'owned', !v.owned).catch((e) => Alert.alert('Error', String(e?.message ?? e)));
     },
@@ -222,113 +226,174 @@ export default function EditionScreen() {
   };
 
   const header = ed ? (
-    <View style={s.header}>
+    <View>
       {dbError ? <ErrorBanner text="No se pudieron leer algunos datos locales." onRetry={retryDb} /> : null}
-      <View style={s.topRow}>
-        <Cover uri={ed.cover_url} style={s.cover} />
-        <View style={s.topInfo}>
-          <Text style={s.name}>{ed.name}</Text>
-          <Text style={s.counts}>
-            {ed.owned_count}/{ed.vol_count} tomos · {ed.read_count} leídos
-          </Text>
-          <View style={s.progressWrap}>
-            <ProgressBar value={progress(ed)} />
+
+      {/* Cabecera Hero con portada difuminada y capas oscuras hacia el fondo base */}
+      <View style={s.heroWrap}>
+        {ed.cover_url ? (
+          <Image
+            source={{ uri: ed.cover_url }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            blurRadius={28}
+            cachePolicy="disk"
+          />
+        ) : null}
+        <View style={[StyleSheet.absoluteFill, s.heroTopScrim]} />
+        <View style={s.heroMidScrim} />
+        <View style={s.heroBottomFade} />
+
+        <View style={s.heroContent}>
+          <Cover uri={ed.cover_url} style={s.heroCover} />
+          <View style={s.heroInfo}>
+            <Text style={s.name}>{ed.name}</Text>
+            {meta?.original_title ? (
+              <Text style={s.origTitle} numberOfLines={1}>
+                {meta.original_title}
+              </Text>
+            ) : null}
+
+            {authors.length > 0 ? (
+              <View style={s.linkLine}>
+                {authors.map((a, idx) => (
+                  <Pressable
+                    key={a.id}
+                    onPress={() => router.push(`/author/${a.id}`)}
+                    hitSlop={4}
+                    style={({ pressed }) => [pressed && { opacity: 0.7 }]}
+                  >
+                    <Text style={s.linkAccent}>
+                      {a.name}{idx < authors.length - 1 ? ', ' : ''}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+
+            {ed.publisher ? (
+              <Pressable
+                onPress={() => ed.publisher_id && router.push(`/publisher/${ed.publisher_id}`)}
+                disabled={!ed.publisher_id}
+                hitSlop={4}
+                style={({ pressed }) => [s.pubBtn, pressed && !!ed.publisher_id && { opacity: 0.7 }]}
+              >
+                <Text style={s.pubLink} numberOfLines={1}>{ed.publisher}</Text>
+                {ed.publisher_id ? <Ionicons name="chevron-forward" size={13} color={C.dim} /> : null}
+              </Pressable>
+            ) : null}
+
+            <View style={s.progressBlock}>
+              <Text style={s.counts}>
+                {ed.owned_count}/{ed.vol_count} tomos · {ed.read_count} leídos
+              </Text>
+              <ProgressBar value={progress(ed)} height={3} />
+            </View>
           </View>
-          {meta?.original_title ? (
-            <Text style={s.origTitle} numberOfLines={2}>
-              {meta.original_title}
+        </View>
+      </View>
+
+      {/* Cuerpo bajo el Hero */}
+      <View style={s.detailsBody}>
+        <View style={s.btnRow}>
+          {isComplete(ed) ? null : (
+            <Btn
+              label={ed.followed ? 'En deseos ✓' : 'Deseo'}
+              icon={ed.followed ? 'star' : 'star-outline'}
+              kind={ed.followed ? 'amber' : 'primary'}
+              onPress={() => {
+                tap();
+                repo.setFollowed(id, !ed.followed).catch(() => {});
+              }}
+              style={s.flex}
+            />
+          )}
+          <Btn label="Acciones" icon="ellipsis-horizontal" onPress={() => setMenu(true)} style={s.flex} />
+        </View>
+
+        {/* Estado España / Origen en formato editorial limpio */}
+        <View style={s.statusBlock}>
+          <View style={s.statusCol}>
+            <Text style={s.statusRegion}>ESPAÑA</Text>
+            <Text style={[s.statusValue, { color: statusColor(ed.status) }]}>
+              {ed.status}{ed.total_es != null ? ` · ${ed.total_es}` : ''}
             </Text>
+          </View>
+          <View style={s.statusDivider} />
+          <View style={s.statusCol}>
+            <Text style={s.statusRegion}>{formatOriginRegion(ed.origin_lang).toUpperCase()}</Text>
+            <Text style={[s.statusValue, { color: statusColor(ed.status_jp) }]}>
+              {ed.status_jp ?? 'n/d'}{ed.total_jp != null ? ` · ${ed.total_jp}` : ''}
+            </Text>
+          </View>
+        </View>
+
+        {/* Metadatos limpios sin saturación de pills */}
+        <View style={s.metaRow}>
+          {ed.format ? (
+            <Pressable
+              onPress={() => router.push({ pathname: '/(tabs)/explorar', params: { format: ed.format! } })}
+              style={({ pressed }) => [s.metaTag, pressed && { opacity: 0.7 }]}
+            >
+              <Text style={s.metaTagT}>{ed.format}{ed.size ? ` (${ed.size})` : ''}</Text>
+            </Pressable>
+          ) : null}
+          {ed.genre ? (
+            <Pressable
+              onPress={() => router.push({ pathname: '/(tabs)/explorar', params: { genre: ed.genre! } })}
+              style={({ pressed }) => [s.metaTag, pressed && { opacity: 0.7 }]}
+            >
+              <Text style={s.metaTagT}>{ed.genre}</Text>
+            </Pressable>
+          ) : null}
+          {meta?.reading_dir ? (
+            <View style={s.metaTag}>
+              <Text style={s.metaTagT}>Lectura {meta.reading_dir.toLowerCase()}</Text>
+            </View>
           ) : null}
         </View>
-      </View>
 
-      <View style={s.statusRow}>
-        <StatusPill region="España" status={ed.status} count={ed.total_es} />
-        <StatusPill region={formatOriginRegion(ed.origin_lang)} status={ed.status_jp} count={ed.total_jp} />
-      </View>
-
-      {preparing.length + unreleased.length > 0 ? (
-        <Text style={s.phaseSummary}>
-          {edited.length} editados
-          {preparing.length ? ` · ${preparing.length} en preparación` : ''}
-          {unreleased.length ? ` · ${unreleased.length} sin editar` : ''}
-        </Text>
-      ) : ed.total_jp && ed.total_es && ed.total_jp === ed.total_es ? (
-        <Text style={s.phaseSummary}>Edición al día con el original.</Text>
-      ) : null}
-
-      <View style={s.metaChips}>
-        {authors.map((a) => (
-          <Chip key={a.id} icon="person" label={a.name} onPress={() => router.push(`/author/${a.id}`)} />
-        ))}
-        {ed.publisher_id && ed.publisher ? (
-          <Chip icon="business" label={ed.publisher} onPress={() => router.push(`/publisher/${ed.publisher_id}`)} />
-        ) : null}
-        {ed.format ? (
-          <Chip
-            icon="book"
-            label={`${ed.format}${ed.size ? ` · ${ed.size}` : ''}`}
-            onPress={() => router.push({ pathname: '/(tabs)/explorar', params: { format: ed.format! } })}
-          />
-        ) : null}
-        {ed.genre ? (
-          <Chip
-            icon="pricetag"
-            label={ed.genre}
-            onPress={() => router.push({ pathname: '/(tabs)/explorar', params: { genre: ed.genre! } })}
-          />
-        ) : null}
-        {meta?.reading_dir ? <Chip icon="arrow-forward" label={`Lectura ${meta.reading_dir.toLowerCase()}`} /> : null}
-      </View>
-
-      <View style={s.btnRow}>
-        {isComplete(ed) ? null : (
-          <Btn
-            label={ed.followed ? 'En deseos ✓' : 'Deseo'}
-            icon="star"
-            kind={ed.followed ? 'amber' : 'default'}
-            onPress={() => {
-              tap();
-              repo.setFollowed(id, !ed.followed).catch(() => {});
-            }}
-            style={s.flex}
-          />
-        )}
-        <Btn label="Acciones" icon="flash" onPress={() => setMenu(true)} style={s.flex} />
-      </View>
-
-      {meta?.synopsis ? (
-        <View style={s.synWrap}>
-          {/* Medición real sin numberOfLines para saber si supera 4 líneas sin falsos positivos */}
-          <Text
-            style={[s.synopsis, s.synMeasure]}
-            pointerEvents="none"
-            accessible={false}
-            onTextLayout={(e) => {
-              const over = e.nativeEvent.lines.length > 4;
-              setSynTruncated((prev) => (prev === over ? prev : over));
-            }}
-          >
-            {meta.synopsis}
+        {preparing.length + unreleased.length > 0 ? (
+          <Text style={s.phaseSummary}>
+            {edited.length} editados
+            {preparing.length ? ` · ${preparing.length} en preparación` : ''}
+            {unreleased.length ? ` · ${unreleased.length} sin editar` : ''}
           </Text>
-          <Pressable
-            onPress={() => synTruncated && setFullSyn((v) => !v)}
-            disabled={!synTruncated}
-            accessibilityRole={synTruncated ? 'button' : 'text'}
-          >
-            <Text style={s.synopsis} numberOfLines={fullSyn ? undefined : 4}>
+        ) : ed.total_jp && ed.total_es && ed.total_jp === ed.total_es ? (
+          <Text style={s.phaseSummary}>Edición al día con el original.</Text>
+        ) : null}
+
+        {meta?.synopsis ? (
+          <View style={s.synWrap}>
+            <Text
+              style={[s.synopsis, s.synMeasure]}
+              pointerEvents="none"
+              accessible={false}
+              onTextLayout={(e) => {
+                const over = e.nativeEvent.lines.length > 4;
+                setSynTruncated((prev) => (prev === over ? prev : over));
+              }}
+            >
               {meta.synopsis}
             </Text>
-            {synTruncated ? (
-              <Text style={s.synToggle}>{fullSyn ? 'Ver menos' : 'Ver más'}</Text>
-            ) : null}
-          </Pressable>
-        </View>
-      ) : null}
+            <Pressable
+              onPress={() => synTruncated && setFullSyn((v) => !v)}
+              disabled={!synTruncated}
+              accessibilityRole={synTruncated ? 'button' : 'text'}
+            >
+              <Text style={s.synopsis} numberOfLines={fullSyn ? undefined : 4}>
+                {meta.synopsis}
+              </Text>
+              {synTruncated ? (
+                <Text style={s.synToggle}>{fullSyn ? 'Ver menos' : 'Leer más'}</Text>
+              ) : null}
+            </Pressable>
+          </View>
+        ) : null}
 
-      <Text style={s.gestureHint}>
-        Toca para detalles · mantén pulsado para alternar «Tengo» (solo tomos ya publicados)
-      </Text>
+        <Divider style={s.headerDivider} />
+        <Text style={s.gestureHint}>Toca un tomo para marcarlo · mantén pulsado para alternar «Tengo»</Text>
+      </View>
     </View>
   ) : null;
 
@@ -336,13 +401,13 @@ export default function EditionScreen() {
     <View>
       {siblings.length > 0 && (
         <View>
-          <SectionTitle>Otras ediciones de esta obra</SectionTitle>
+          <SectionTitle>Otras ediciones</SectionTitle>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.carousel}>
             {siblings.map((m) => (
               <Pressable
                 key={m.id}
                 onPress={() => router.push(`/edition/${m.id}`)}
-                style={({ pressed }) => [s.relCard, pressed && { opacity: 0.8 }]}
+                style={({ pressed }) => [s.relCard, pressed && { opacity: 0.78 }]}
               >
                 <Cover uri={m.cover_url} style={s.relCover} />
                 <Text style={s.relName} numberOfLines={2}>
@@ -355,13 +420,13 @@ export default function EditionScreen() {
       )}
       {more.length > 0 && (
         <View>
-          <SectionTitle>Más obras de este autor</SectionTitle>
+          <SectionTitle>Más del autor</SectionTitle>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.carousel}>
             {more.map((m) => (
               <Pressable
                 key={m.id}
                 onPress={() => router.push(`/edition/${m.id}`)}
-                style={({ pressed }) => [s.relCard, pressed && { opacity: 0.8 }]}
+                style={({ pressed }) => [s.relCard, pressed && { opacity: 0.78 }]}
               >
                 <Cover uri={m.cover_url} style={s.relCover} />
                 <Text style={s.relName} numberOfLines={2}>
@@ -379,7 +444,7 @@ export default function EditionScreen() {
 
   return (
     <View style={s.screen}>
-      <Stack.Screen options={{ title: ed?.work_title ?? 'Serie' }} />
+      <Stack.Screen options={{ title: ed?.work_title ?? 'Serie', headerShadowVisible: false }} />
       <FlashList
         data={rows}
         keyExtractor={(r) => r.k}
@@ -426,29 +491,79 @@ export default function EditionScreen() {
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
   listContent: { paddingBottom: S.xxl + S.sm },
-  header: { padding: S.md },
-  topRow: { flexDirection: 'row' },
-  cover: { width: 90, height: 130 },
-  topInfo: { flex: 1, marginLeft: S.md },
+  heroWrap: {
+    position: 'relative',
+    overflow: 'hidden',
+    paddingHorizontal: S.lg,
+    paddingTop: S.md,
+    paddingBottom: S.lg,
+  },
+  heroTopScrim: { backgroundColor: C.heroScrimTop },
+  heroMidScrim: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '65%',
+    backgroundColor: C.heroScrimMid,
+  },
+  heroBottomFade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 36,
+    backgroundColor: C.bg,
+  },
+  heroContent: { flexDirection: 'row', alignItems: 'flex-end' },
+  heroCover: { width: 116, height: 174 },
+  heroInfo: { flex: 1, marginLeft: S.lg, paddingBottom: S.xxs },
   name: { ...T.title, color: C.text },
-  counts: { ...T.body, color: C.dim, marginTop: S.xxs },
-  progressWrap: { marginTop: S.sm },
-  origTitle: { ...T.caption, color: C.dim, marginTop: S.xs },
-  statusRow: { flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginTop: S.md },
-  phaseSummary: { ...T.caption, color: C.dim, marginTop: S.xs },
-  metaChips: { flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginTop: S.md },
-  btnRow: { flexDirection: 'row', gap: S.sm, marginTop: S.md },
+  origTitle: { ...T.caption, color: C.dim, marginTop: 2 },
+  linkLine: { flexDirection: 'row', flexWrap: 'wrap', marginTop: S.sm },
+  linkAccent: { ...T.label, color: C.accent },
+  pubBtn: { flexDirection: 'row', alignItems: 'center', marginTop: S.xxs },
+  pubLink: { ...T.caption, color: C.dim, fontWeight: '600', marginRight: 2 },
+  progressBlock: { marginTop: S.md, gap: S.xs },
+  counts: { ...T.caption, color: C.text, fontWeight: '600' },
+  detailsBody: { paddingHorizontal: S.lg },
+  btnRow: { flexDirection: 'row', gap: S.sm, marginTop: S.xs },
   flex: { flex: 1 },
+  statusBlock: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.card,
+    borderRadius: R.md,
+    paddingVertical: S.md,
+    paddingHorizontal: S.md,
+    marginTop: S.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: C.border,
+  },
+  statusCol: { flex: 1 },
+  statusDivider: { width: StyleSheet.hairlineWidth, height: 28, backgroundColor: C.border, marginHorizontal: S.md },
+  statusRegion: { ...T.badge, color: C.muted, letterSpacing: 0.5 },
+  statusValue: { ...T.label, fontWeight: '700', marginTop: 2 },
+  metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: S.xs, marginTop: S.md },
+  metaTag: {
+    backgroundColor: C.card,
+    paddingHorizontal: S.sm + 2,
+    paddingVertical: S.xxs + 1,
+    borderRadius: R.xs,
+  },
+  metaTagT: { ...T.caption, color: C.dim },
+  phaseSummary: { ...T.caption, color: C.muted, marginTop: S.sm },
   synWrap: { marginTop: S.md, position: 'relative' },
   synMeasure: { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 },
   synopsis: { ...T.body, color: C.dim },
   synToggle: { ...T.caption, color: C.accent, fontWeight: '700', marginTop: S.xxs },
+  headerDivider: { marginTop: S.lg },
   gestureHint: { ...T.micro, fontWeight: '400', color: C.muted, marginTop: S.sm },
-  gridRow: { flexDirection: 'row', paddingHorizontal: S.md - (S.xxs + 1) },
-  carousel: { paddingHorizontal: S.md, gap: S.sm + 2 },
+  gridRow: { flexDirection: 'row', paddingHorizontal: S.md },
+  carousel: { paddingHorizontal: S.lg, gap: S.md },
   relCard: { width: 96 },
-  relCover: { width: 96, height: 138 },
-  relName: { ...T.micro, color: C.text, marginTop: S.xxs },
+  relCover: { width: 96, height: 144 },
+  relName: { ...T.micro, color: C.text, marginTop: S.xs },
   emptyState: { alignItems: 'center', padding: S.xxl },
   emptyLoading: { ...T.body, color: C.dim, marginTop: S.sm },
   emptyError: { ...T.body, color: C.red, textAlign: 'center', marginBottom: S.md },

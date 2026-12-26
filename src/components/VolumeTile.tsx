@@ -20,10 +20,10 @@ export const VolumeTile = memo(function VolumeTile({
     <Pressable
       onPress={() => onPress(v)}
       onLongPress={() => onLongPress(v)}
-      delayLongPress={350}
+      delayLongPress={320}
       accessibilityRole="button"
       accessibilityLabel={stateLabel}
-      style={({ pressed }) => [s.wrap, pressed && { opacity: 0.8 }]}
+      style={({ pressed }) => [s.wrap, pressed && { opacity: 0.78 }]}
     >
       <View style={[s.frame, owned ? s.frameOwned : s.frameUnowned]}>
         <Cover uri={v.cover_url} style={s.img} dim={!owned} />
@@ -51,27 +51,27 @@ export const VolumeTile = memo(function VolumeTile({
 });
 
 const s = StyleSheet.create({
-  wrap: { flex: 1, padding: S.xxs + 1 },
-  frame: { aspectRatio: 0.68, borderRadius: R.sm, overflow: 'hidden', borderWidth: 1 },
+  wrap: { flex: 1, padding: S.xs },
+  frame: { aspectRatio: 2 / 3, borderRadius: R.sm, overflow: 'hidden', borderWidth: 1 },
   frameOwned: { borderColor: C.accentBorder },
   frameUnowned: { borderColor: C.border },
-  img: { width: '100%', height: '100%', borderRadius: 0 },
+  img: { width: '100%', height: '100%', borderRadius: 0, borderWidth: 0 },
   owned: {
     position: 'absolute',
-    left: S.xxs,
-    bottom: S.xxs,
+    left: S.xs,
+    bottom: S.xs,
     backgroundColor: C.accent,
-    borderRadius: R.sm,
-    padding: 3,
+    borderRadius: R.xs,
+    padding: 4,
   },
   read: {
     position: 'absolute',
-    right: S.xxs,
-    top: S.xxs,
+    right: S.xs,
+    top: S.xs,
     backgroundColor: C.green,
     borderRadius: R.pill,
-    width: 18,
-    height: 18,
+    width: 20,
+    height: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -81,11 +81,11 @@ const s = StyleSheet.create({
     bottom: 0,
     backgroundColor: C.amber,
     paddingHorizontal: S.xs,
-    paddingVertical: 1,
+    paddingVertical: 2,
     borderTopLeftRadius: R.xs,
   },
   tagT: { ...T.badge, fontSize: 9, color: C.onBright },
-  num: { ...T.micro, textAlign: 'center', marginTop: S.xxs },
+  num: { ...T.micro, textAlign: 'center', marginTop: S.xs },
   numOwned: { color: C.text },
   numUnowned: { color: C.muted },
 });

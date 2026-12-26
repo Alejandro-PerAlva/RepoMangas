@@ -6,7 +6,7 @@ import * as repo from '../../db/repo';
 import type { LinkItem } from '../../types';
 
 const DEFAULT_TIMEOUT_MS = 15_000;
-const USER_AGENT = 'RepoMangas/2.2 (Android)';
+const USER_AGENT = 'RepoMangas/3.0 (Android)';
 
 async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Response> {
   const ctrl = new AbortController();

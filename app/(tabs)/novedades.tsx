@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router, useIsFocused } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,7 +7,7 @@ import { useQuery } from '../../src/db/useQuery';
 import * as repo from '../../src/db/repo';
 import { syncMonth } from '../../src/services/scraper';
 import { markRelease, tap } from '../../src/lib/actions';
-import { Chip, Cover, Empty, ErrorBanner, PickerModal } from '../../src/components/ui';
+import { Cover, Empty, ErrorBanner, IconBtn, PickerModal, SegmentedControl } from '../../src/components/ui';
 import { C, R, S, T } from '../../src/theme';
 import { fmtDate } from '../../src/lib/filters';
 import { useToday } from '../../src/lib/useToday';
@@ -170,7 +170,7 @@ export default function Novedades() {
           <Pressable
             onPress={() => shift(-1)}
             hitSlop={10}
-            style={({ pressed }) => [s.navBtn, pressed && { opacity: 0.7 }]}
+            style={({ pressed }) => [s.navBtn, pressed && { opacity: 0.65 }]}
             accessibilityRole="button"
             accessibilityLabel="Mes anterior"
           >
@@ -178,18 +178,18 @@ export default function Novedades() {
           </Pressable>
           <Pressable
             onPress={() => setPickMonth(true)}
-            style={({ pressed }) => [s.monthPick, pressed && { opacity: 0.78 }]}
+            style={({ pressed }) => [s.monthPick, pressed && { opacity: 0.72 }]}
             accessibilityRole="button"
             accessibilityLabel={`Seleccionar mes, actual ${ymLabel(ym)}`}
           >
             <Text style={s.monthText}>{ymLabel(ym)}</Text>
-            <Ionicons name="caret-down" size={14} color={C.dim} style={{ marginLeft: S.xs }} />
+            <Ionicons name="chevron-down" size={15} color={C.dim} style={{ marginLeft: S.xs }} />
             {syncing ? <ActivityIndicator size="small" color={C.accent} style={{ marginLeft: S.sm }} /> : null}
           </Pressable>
           <Pressable
             onPress={() => shift(1)}
             hitSlop={10}
-            style={({ pressed }) => [s.navBtn, pressed && { opacity: 0.7 }]}
+            style={({ pressed }) => [s.navBtn, pressed && { opacity: 0.65 }]}
             accessibilityRole="button"
             accessibilityLabel="Mes siguiente"
           >
@@ -197,17 +197,45 @@ export default function Novedades() {
           </Pressable>
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
-          <Chip label="De mis series" active={tab === 'mine'} onPress={() => setTab('mine')} />
-          <Chip label="Todas las novedades" active={tab === 'all'} onPress={() => setTab('all')} />
-        </ScrollView>
+        <View style={s.controlsRow}>
+          <SegmentedControl
+            options={[
+              { key: 'mine', label: 'Mis series' },
+              { key: 'all', label: 'Todas' },
+            ]}
+            value={tab}
+            onChange={setTab}
+            style={s.segFlex}
+          />
+          <IconBtn
+            icon="business-outline"
+            onPress={() => setPickPub(true)}
+            badge={pub ? 1 : 0}
+            active={!!pub}
+            accessibilityLabel="Filtrar por editorial"
+          />
+        </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
-          <Chip label={pub ? `Editorial: ${pub}` : 'Editorial'} icon="business" active={!!pub} onPress={() => setPickPub(true)} />
-          <Chip label="Todo" active={when === 'all'} onPress={() => setWhen('all')} />
-          <Chip label="Ya en tiendas" icon="storefront" active={when === 'shop'} onPress={() => setWhen('shop')} />
-          <Chip label="Próximamente" icon="time" active={when === 'soon'} onPress={() => setWhen('soon')} />
-        </ScrollView>
+        <View style={s.whenBar}>
+          {(['all', 'shop', 'soon'] as When[]).map((k) => {
+            const active = when === k;
+            const text = k === 'all' ? 'Todo' : k === 'shop' ? 'En tiendas' : 'Próximamente';
+            return (
+              <Pressable
+                key={k}
+                onPress={() => setWhen(k)}
+                style={({ pressed }) => [s.whenTab, active && s.whenTabActive, pressed && { opacity: 0.75 }]}
+              >
+                <Text style={[s.whenTabT, active && s.whenTabTActive]}>{text}</Text>
+              </Pressable>
+            );
+          })}
+          {pub ? (
+            <Pressable onPress={() => setPub(null)} style={s.pubClear}>
+              <Text style={s.pubClearT} numberOfLines={1}>{pub} ✕</Text>
+            </Pressable>
+          ) : null}
+        </View>
 
         {qError ? <ErrorBanner text="No se pudieron leer las novedades guardadas." onRetry={refetch} /> : null}
         {syncError ? <ErrorBanner text="Sin conexión: mostrando lo guardado de este mes." onRetry={() => load(true)} /> : null}
@@ -255,39 +283,57 @@ export default function Novedades() {
           }
           const r = item.r!;
           const st = releaseStatus(r);
-          const canMark = st === 'shop' || !!r.owned;
+          // Permitir pulsar "Tengo" si ya está en tiendas, ya se posee o es fecha estimada del mes en curso (se valida contra la ficha)
+          const relYm = r.date.slice(0, 7);
+          const canMark = st === 'shop' || !!r.owned || (st === 'approx' && relYm <= currentYm);
           const statusLabel = st === 'shop' ? 'Ya en tiendas' : st === 'approx' ? 'Fecha estimada' : 'Próximamente';
           const statusColor = st === 'shop' ? C.green : C.amber;
           const busy = marking.has(r.id);
           return (
-            <Pressable
-              onPress={() => router.push(`/edition/${r.edition_id}`)}
-              style={({ pressed }) => [s.row, pressed && s.rowPressed]}
-            >
-              <Cover uri={r.cover_url} style={s.cover} />
-              <View style={s.body}>
-                <Text style={s.title} numberOfLines={2}>
-                  {r.title}
-                </Text>
-                <Text style={[s.dateText, { color: statusColor }]} numberOfLines={1}>
-                  {fmtDate(r.date, r.date_approx)} · {statusLabel}
-                </Text>
-                {tab === 'mine' ? (
-                  <Text style={s.pubText} numberOfLines={1}>
-                    {r.publisher}
+            <View style={s.row}>
+              <Pressable
+                onPress={() => router.push(`/edition/${r.edition_id}`)}
+                style={({ pressed }) => [s.rowMain, pressed && { opacity: 0.72 }]}
+                accessibilityRole="button"
+                accessibilityLabel={r.title}
+              >
+                <Cover uri={r.cover_url} style={s.cover} />
+                <View style={s.body}>
+                  <Text style={s.title} numberOfLines={2}>
+                    {r.title}
                   </Text>
-                ) : null}
-              </View>
-              {canMark ? (
-                <View style={s.actionWrap}>
-                  {busy ? (
-                    <ActivityIndicator size="small" color={C.accent} style={s.actionSpinner} />
-                  ) : (
-                    <Chip label={r.owned ? 'Tengo ✓' : 'Tengo'} active={!!r.owned} onPress={() => mark(r)} />
-                  )}
+                  <Text style={[s.dateText, { color: statusColor }]} numberOfLines={1}>
+                    {fmtDate(r.date, r.date_approx)} · {statusLabel}
+                  </Text>
+                  {tab === 'mine' ? (
+                    <Text style={s.pubText} numberOfLines={1}>
+                      {r.publisher}
+                    </Text>
+                  ) : null}
                 </View>
+              </Pressable>
+              {canMark ? (
+                <Pressable
+                  onPress={() => mark(r)}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel={r.owned ? `Quitar ${r.title} de tu colección` : `Marcar ${r.title} como tenido`}
+                  style={({ pressed }) => [
+                    s.tengoBtn,
+                    r.owned ? s.tengoBtnOn : s.tengoBtnOff,
+                    pressed && { opacity: 0.75 },
+                  ]}
+                >
+                  {busy ? (
+                    <ActivityIndicator size="small" color={r.owned ? C.onAccent : C.accent} />
+                  ) : (
+                    <Text style={[s.tengoT, !!r.owned && s.tengoTOn]}>
+                      {r.owned ? 'Tengo ✓' : 'Tengo'}
+                    </Text>
+                  )}
+                </Pressable>
               ) : null}
-            </Pressable>
+            </View>
           );
         }}
       />
@@ -297,50 +343,92 @@ export default function Novedades() {
 
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
-  fixedTop: { paddingBottom: S.xxs },
+  fixedTop: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: C.border,
+    paddingBottom: S.sm,
+  },
   monthBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: S.sm,
-    paddingTop: S.xs,
-    paddingBottom: S.xxs,
+    paddingTop: S.xxs,
   },
-  navBtn: { padding: S.sm },
-  monthPick: { flexDirection: 'row', alignItems: 'center', paddingVertical: S.xxs, paddingHorizontal: S.sm },
+  navBtn: { width: 44, height: 40, alignItems: 'center', justifyContent: 'center' },
+  monthPick: { flexDirection: 'row', alignItems: 'center', paddingVertical: S.xs, paddingHorizontal: S.sm },
   monthText: { ...T.title, color: C.text },
-  chipRow: {
-    paddingHorizontal: S.md,
-    paddingVertical: S.xxs,
+  controlsRow: {
+    flexDirection: 'row',
     alignItems: 'center',
     gap: S.sm,
+    paddingHorizontal: S.lg,
+    marginTop: S.xs,
   },
-  groupHeader: {
-    ...T.card,
-    color: C.accent,
+  segFlex: { flex: 1 },
+  whenBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: S.xs,
+    paddingHorizontal: S.lg,
+    marginTop: S.sm,
+    flexWrap: 'wrap',
+  },
+  whenTab: {
     paddingHorizontal: S.md,
-    paddingTop: S.md,
-    paddingBottom: S.xxs,
+    paddingVertical: S.xs,
+    borderRadius: R.pill,
+  },
+  whenTabActive: { backgroundColor: C.card2 },
+  whenTabT: { ...T.label, color: C.muted },
+  whenTabTActive: { color: C.text, fontWeight: '700' },
+  pubClear: {
+    paddingHorizontal: S.sm,
+    paddingVertical: S.xs,
+    borderRadius: R.pill,
+    backgroundColor: C.accentSoft,
+    maxWidth: 160,
+  },
+  pubClearT: { ...T.caption, color: C.accent, fontWeight: '600' },
+  groupHeader: {
+    ...T.badge,
+    color: C.muted,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    paddingHorizontal: S.lg,
+    paddingTop: S.lg,
+    paddingBottom: S.xs,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: C.card,
-    borderWidth: 1,
-    borderColor: C.border,
-    marginHorizontal: S.md,
-    marginVertical: S.xxs,
-    padding: S.md,
-    borderRadius: R.lg,
+    paddingHorizontal: S.lg,
+    paddingVertical: S.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: C.border,
   },
-  rowPressed: { borderColor: C.borderStrong, opacity: 0.9 },
-  cover: { width: 50, height: 72 },
-  body: { flex: 1, marginLeft: S.md, marginRight: S.sm },
+  rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', marginRight: S.md },
+  cover: { width: 52, height: 78 },
+  body: { flex: 1, marginLeft: S.md },
   title: { ...T.card, color: C.text },
-  dateText: { ...T.caption, fontWeight: '600', marginTop: S.xxs },
+  dateText: { ...T.caption, fontWeight: '600', marginTop: 3 },
   pubText: { ...T.caption, color: C.dim, marginTop: 2 },
-  actionWrap: { alignItems: 'flex-end', justifyContent: 'center' },
-  actionSpinner: { paddingHorizontal: S.md },
+  tengoBtn: {
+    minHeight: 44,
+    minWidth: 78,
+    paddingHorizontal: S.md,
+    borderRadius: R.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tengoBtnOff: {
+    backgroundColor: C.card2,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: C.borderStrong,
+  },
+  tengoBtnOn: { backgroundColor: C.accent },
+  tengoT: { ...T.label, color: C.text, fontWeight: '700' },
+  tengoTOn: { color: C.onAccent },
   loader: { marginTop: S.xxl },
   listContent: { paddingBottom: S.xxl },
 });

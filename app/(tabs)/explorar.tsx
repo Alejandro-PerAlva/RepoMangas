@@ -7,9 +7,9 @@ import { useQuery } from '../../src/db/useQuery';
 import * as repo from '../../src/db/repo';
 import { ensureAuthor, ensurePublisher, search, type SearchResult } from '../../src/services/scraper';
 import { EditionRow } from '../../src/components/EditionRow';
-import { FilterBar } from '../../src/components/FilterBar';
-import { Cover, Empty, ErrorBanner, SearchInput, SectionTitle } from '../../src/components/ui';
-import { C, R, S, T } from '../../src/theme';
+import { FilterSheet, countActiveFilters } from '../../src/components/FilterSheet';
+import { Cover, Empty, ErrorBanner, IconBtn, SearchInput, SectionTitle } from '../../src/components/ui';
+import { C, S, T } from '../../src/theme';
 import { norm, rank } from '../../src/lib/search';
 import { DEFAULT_FILTERS, applyFilters, type Filters } from '../../src/lib/filters';
 import type { EditionSummary, LinkItem } from '../../src/types';
@@ -24,6 +24,7 @@ export default function Explorar() {
   const params = useLocalSearchParams<{ format?: string; genre?: string; status?: string }>();
   const [q, setQ] = useState('');
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [remote, setRemote] = useState<SearchResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -179,6 +180,7 @@ export default function Explorar() {
 
   const filtered = useMemo(() => applyFilters(all, { ...filters, state: 'all' }, q), [all, filters, q]);
   const hasLocalOnlyFilter = !!(filters.format || filters.status || filters.genre);
+  const activeCount = countActiveFilters(filters, false);
 
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [];
@@ -241,17 +243,16 @@ export default function Explorar() {
   return (
     <View style={s.screen}>
       <View style={s.fixedTop}>
-        <SearchInput value={q} onChangeText={setQ} placeholder="Título, autor o editorial…" loading={anyBusy} />
-        <FilterBar
-          filters={filters}
-          onChange={setFilters}
-          source={all}
-          showState={false}
-          publishers={pubs.map((p) => p.name)}
-          authors={auths.map((a) => a.name).concat(authorHits.map((a) => a.name))}
-          onSearchAuthors={onSearchAuthors}
-          authorLoading={authorBusy}
-        />
+        <View style={s.toolbar}>
+          <SearchInput value={q} onChangeText={setQ} placeholder="Título, autor o editorial…" loading={anyBusy} style={s.searchFlex} />
+          <IconBtn
+            icon="options-outline"
+            onPress={() => setFilterOpen(true)}
+            badge={activeCount}
+            active={activeCount > 0 || filters.sort !== 'alpha'}
+            accessibilityLabel="Filtros y orden"
+          />
+        </View>
         {allError ? <ErrorBanner text="No se pudo leer tu colección local." onRetry={refetchAll} /> : null}
         {err ? <ErrorBanner text={err} onRetry={handleRetry} /> : null}
         {hasLocalOnlyFilter ? (
@@ -291,9 +292,9 @@ export default function Explorar() {
             >
               <Ionicons
                 name={r.kind === 'publisher' ? 'business-outline' : 'person-outline'}
-                size={17}
+                size={18}
                 color={C.accent}
-                style={{ marginRight: S.sm }}
+                style={{ marginRight: S.md }}
               />
               <Text style={s.linkName} numberOfLines={1}>
                 {r.item.name}
@@ -311,7 +312,7 @@ export default function Explorar() {
               text={
                 q.length >= 2 || filters.publisher || filters.author
                   ? 'Sin resultados'
-                  : 'Busca por título, autor o editorial, o usa los filtros.'
+                  : 'Busca por título, autor o editorial, o abre los filtros.'
               }
             />
           )
@@ -319,41 +320,60 @@ export default function Explorar() {
         contentContainerStyle={s.listContent}
         keyboardShouldPersistTaps="handled"
       />
+
+      <FilterSheet
+        visible={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        filters={filters}
+        onChange={setFilters}
+        source={all}
+        showState={false}
+        publishers={pubs.map((p) => p.name)}
+        authors={auths.map((a) => a.name).concat(authorHits.map((a) => a.name))}
+        onSearchAuthors={onSearchAuthors}
+        authorLoading={authorBusy}
+      />
     </View>
   );
 }
 
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
-  fixedTop: { paddingBottom: S.xxs },
-  localHint: { ...T.micro, fontWeight: '400', color: C.dim, marginHorizontal: S.md, marginTop: S.xxs },
+  fixedTop: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: C.border,
+    paddingBottom: S.sm,
+  },
+  toolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: S.sm,
+    paddingHorizontal: S.lg,
+    paddingTop: S.xs,
+  },
+  searchFlex: { flex: 1 },
+  localHint: { ...T.micro, fontWeight: '400', color: C.muted, paddingHorizontal: S.lg, marginTop: S.xs },
   remoteRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: C.card,
-    borderWidth: 1,
-    borderColor: C.border,
-    marginHorizontal: S.md,
-    marginVertical: S.xxs,
-    padding: S.sm + 2,
-    borderRadius: R.lg,
+    paddingHorizontal: S.lg,
+    paddingVertical: S.sm + 2,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: C.border,
   },
-  remoteCover: { width: 42, height: 60 },
+  remoteCover: { width: 50, height: 75 },
   remoteName: { ...T.card, flex: 1, color: C.text, marginHorizontal: S.md },
   linkRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: C.card,
-    borderWidth: 1,
-    borderColor: C.border,
-    marginHorizontal: S.md,
-    marginVertical: S.xxs,
+    minHeight: 48,
+    paddingHorizontal: S.lg,
     paddingVertical: S.md,
-    paddingHorizontal: S.md,
-    borderRadius: R.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: C.border,
   },
   linkName: { ...T.body, fontWeight: '600', flex: 1, color: C.text, marginRight: S.sm },
-  rowPressed: { borderColor: C.borderStrong, opacity: 0.9 },
+  rowPressed: { backgroundColor: C.card },
   loader: { marginTop: S.xxl },
   listContent: { paddingBottom: S.xxl },
 });

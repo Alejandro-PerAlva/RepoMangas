@@ -53,7 +53,7 @@ export default function AuthorScreen() {
   if (!validId) {
     return (
       <View style={s.screen}>
-        <Stack.Screen options={{ title: 'Autor' }} />
+        <Stack.Screen options={{ title: 'Autor', headerShadowVisible: false }} />
         <Empty icon="person-outline" text="Enlace de autor no válido." />
       </View>
     );
@@ -63,7 +63,7 @@ export default function AuthorScreen() {
 
   return (
     <View style={s.screen}>
-      <Stack.Screen options={{ title: name ?? 'Autor' }} />
+      <Stack.Screen options={{ title: name ?? 'Autor', headerShadowVisible: false }} />
       {qError ? <ErrorBanner text="No se pudieron leer las obras guardadas." onRetry={refetch} /> : null}
       {err ? <ErrorBanner text="Sin conexión: mostrando obras guardadas." onRetry={() => load(true)} /> : null}
       <FlashList
@@ -74,7 +74,7 @@ export default function AuthorScreen() {
         renderItem={({ item }) => (
           <Pressable
             onPress={() => router.push(`/edition/${item.id}`)}
-            style={({ pressed }) => [s.tile, pressed && { opacity: 0.8 }]}
+            style={({ pressed }) => [s.tile, pressed && { opacity: 0.78 }]}
             accessibilityRole="button"
             accessibilityLabel={item.name}
           >
@@ -99,9 +99,9 @@ export default function AuthorScreen() {
 
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
-  tile: { flex: 1, padding: S.xxs + 1 },
-  cover: { width: '100%', aspectRatio: 0.68 },
-  name: { ...T.micro, color: C.text, marginTop: S.xxs },
+  tile: { flex: 1, padding: S.xs },
+  cover: { width: '100%', aspectRatio: 2 / 3 },
+  name: { ...T.micro, color: C.text, marginTop: S.xs },
   loader: { marginTop: S.xxl },
-  listContent: { padding: S.md - (S.xxs + 1), paddingBottom: S.xxl },
+  listContent: { padding: S.md, paddingBottom: S.xxl },
 });

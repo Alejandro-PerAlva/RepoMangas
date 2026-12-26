@@ -7,7 +7,7 @@ import { useQuery } from '../../src/db/useQuery';
 import * as repo from '../../src/db/repo';
 import { ensurePublisher } from '../../src/services/scraper';
 import { Cover, Empty, ErrorBanner, SearchInput } from '../../src/components/ui';
-import { C, R, S, T } from '../../src/theme';
+import { C, S, T } from '../../src/theme';
 import { matches } from '../../src/lib/search';
 
 export default function PublisherScreen() {
@@ -58,7 +58,7 @@ export default function PublisherScreen() {
   if (!validId) {
     return (
       <View style={s.screen}>
-        <Stack.Screen options={{ title: 'Editorial' }} />
+        <Stack.Screen options={{ title: 'Editorial', headerShadowVisible: false }} />
         <Empty icon="business-outline" text="Enlace de editorial no válido." />
       </View>
     );
@@ -68,9 +68,11 @@ export default function PublisherScreen() {
 
   return (
     <View style={s.screen}>
-      <Stack.Screen options={{ title: pub ?? 'Editorial' }} />
+      <Stack.Screen options={{ title: pub ?? 'Editorial', headerShadowVisible: false }} />
       <View style={s.fixedTop}>
-        <SearchInput value={q} onChangeText={setQ} placeholder="Filtrar catálogo…" loading={loading} />
+        <View style={s.searchPad}>
+          <SearchInput value={q} onChangeText={setQ} placeholder="Filtrar catálogo…" loading={loading} />
+        </View>
         {qError ? <ErrorBanner text="No se pudo leer el catálogo guardado." onRetry={refetch} /> : null}
         {err ? <ErrorBanner text="Sin conexión: mostrando catálogo guardado." onRetry={() => load(true)} /> : null}
       </View>
@@ -108,20 +110,22 @@ export default function PublisherScreen() {
 
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
-  fixedTop: { paddingBottom: S.xxs },
+  fixedTop: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: C.border,
+    paddingBottom: S.sm,
+  },
+  searchPad: { paddingHorizontal: S.lg, paddingTop: S.xs },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: C.card,
-    borderWidth: 1,
-    borderColor: C.border,
-    marginHorizontal: S.md,
-    marginVertical: S.xxs,
-    padding: S.sm + 2,
-    borderRadius: R.lg,
+    paddingHorizontal: S.lg,
+    paddingVertical: S.sm + 2,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: C.border,
   },
-  rowPressed: { borderColor: C.borderStrong, opacity: 0.9 },
-  cover: { width: 42, height: 60 },
+  rowPressed: { backgroundColor: C.card },
+  cover: { width: 50, height: 75 },
   name: { ...T.card, flex: 1, color: C.text, marginHorizontal: S.md },
   loader: { marginTop: S.xxl },
   listContent: { paddingBottom: S.xxl },

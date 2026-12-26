@@ -3,13 +3,13 @@
     "name": "Mangas",
     "slug": "repomangas",
     "scheme": "repomangas",
-    "version": "2.2.0",
+    "version": "3.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#0B0B0F",
+    "backgroundColor": "#09090B",
     "splash": {
-      "backgroundColor": "#0B0B0F"
+      "backgroundColor": "#09090B"
     },
     "platforms": [
       "android"
@@ -17,13 +17,13 @@
     "android": {
       "package": "com.repomangas.app",
       "adaptiveIcon": {
-        "backgroundColor": "#0B0B0F",
+        "backgroundColor": "#09090B",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "versionCode": 7,
+      "versionCode": 8,
       "softwareKeyboardLayoutMode": "resize"
     },
     "plugins": [

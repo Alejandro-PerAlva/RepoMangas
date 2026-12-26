@@ -22,11 +22,82 @@ export function Cover({ uri, style, dim }: { uri: string | null; style?: StylePr
   return (
     <Image
       source={uri ? { uri } : undefined}
-      style={[{ backgroundColor: C.card2, borderRadius: R.xs }, style, dim && { opacity: 0.45 }]}
+      style={[s.cover, style, dim && { opacity: 0.42 }]}
       cachePolicy="disk"
       contentFit="cover"
       transition={150}
     />
+  );
+}
+
+export function Divider({ style }: { style?: StyleProp<ViewStyle> }) {
+  return <View style={[s.divider, style]} />;
+}
+
+export function SegmentedControl<K extends string>({
+  options,
+  value,
+  onChange,
+  style,
+}: {
+  options: { key: K; label: string }[];
+  value: K;
+  onChange: (k: K) => void;
+  style?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <View style={[s.segTrack, style]}>
+      {options.map((opt) => {
+        const active = opt.key === value;
+        return (
+          <Pressable
+            key={opt.key}
+            onPress={() => onChange(opt.key)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            style={({ pressed }) => [s.segItem, active && s.segItemActive, pressed && !active && { opacity: 0.7 }]}
+          >
+            <Text style={[s.segText, active && s.segTextActive]} numberOfLines={1}>
+              {opt.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function IconBtn({
+  icon,
+  onPress,
+  badge,
+  active,
+  accessibilityLabel,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  onPress: () => void;
+  badge?: number;
+  active?: boolean;
+  accessibilityLabel: string;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      style={({ pressed }) => [
+        s.iconBtn,
+        active && { backgroundColor: C.accentSoft, borderColor: C.accentBorder },
+        pressed && { opacity: 0.72 },
+      ]}
+    >
+      <Ionicons name={icon} size={19} color={active ? C.accent : C.text} />
+      {badge && badge > 0 ? (
+        <View style={s.iconBadge}>
+          <Text style={s.iconBadgeT}>{badge > 9 ? '9+' : badge}</Text>
+        </View>
+      ) : null}
+    </Pressable>
   );
 }
 
@@ -105,7 +176,7 @@ export function Btn({
       style={({ pressed }) => [
         s.btn,
         { backgroundColor: bg, opacity: off ? 0.55 : pressed ? 0.78 : 1 },
-        kind === 'default' && { borderWidth: 1, borderColor: C.border },
+        kind === 'default' && { borderWidth: StyleSheet.hairlineWidth, borderColor: C.borderStrong },
         style,
       ]}
     >
@@ -134,12 +205,12 @@ export function SearchInput({
 }) {
   return (
     <View style={[s.searchWrap, style]}>
-      <Ionicons name="search" size={17} color={C.dim} style={{ marginRight: S.sm }} />
+      <Ionicons name="search" size={17} color={C.muted} style={{ marginRight: S.sm }} />
       <TextInput
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor={C.dim}
+        placeholderTextColor={C.muted}
         autoCorrect={false}
         returnKeyType="search"
         accessibilityLabel={placeholder}
@@ -154,16 +225,16 @@ export function SearchInput({
           accessibilityLabel="Limpiar búsqueda"
           style={{ marginLeft: S.xs, padding: 2 }}
         >
-          <Ionicons name="close-circle" size={18} color={C.dim} />
+          <Ionicons name="close-circle" size={18} color={C.muted} />
         </Pressable>
       ) : null}
     </View>
   );
 }
 
-export function ProgressBar({ value, color = C.accent }: { value: number; color?: string }) {
+export function ProgressBar({ value, color = C.accent, height = 3 }: { value: number; color?: string; height?: number }) {
   return (
-    <View style={s.track}>
+    <View style={[s.track, { height }]}>
       <View style={[s.fill, { width: `${Math.min(100, Math.max(0, value * 100))}%`, backgroundColor: color }]} />
     </View>
   );
@@ -171,7 +242,7 @@ export function ProgressBar({ value, color = C.accent }: { value: number; color?
 
 export const Empty = ({ text, icon }: { text: string; icon?: keyof typeof Ionicons.glyphMap }) => (
   <View style={s.empty}>
-    {icon ? <Ionicons name={icon} size={32} color={C.muted} style={{ marginBottom: S.sm }} /> : null}
+    {icon ? <Ionicons name={icon} size={34} color={C.muted} style={{ marginBottom: S.sm }} /> : null}
     <Text style={[T.body, { color: C.dim, textAlign: 'center' }]}>{text}</Text>
   </View>
 );
@@ -240,29 +311,15 @@ export class ErrorBoundary extends React.Component<
   }
 }
 
-export const statusColor = (s: string | null) =>
-  s === 'Abierta' ? C.green : s === 'Cerrada' ? C.accent : s === 'Cancelada' ? C.red : s === 'Pausada' ? C.amber : C.dim;
-
-/** "España · Abierta · 22" style pill */
-export function StatusPill({ region, status, count }: { region: string; status: string | null; count: number | null }) {
-  const col = statusColor(status);
-  return (
-    <View style={[s.statusPill, { borderColor: col }]}>
-      <Text style={[T.badge, { color: C.dim }]}>{region.toUpperCase()}</Text>
-      <Text style={[T.label, { color: col, fontWeight: '800' }]}>
-        {status ?? 'n/d'}
-        {count != null ? ` · ${count} ${count === 1 ? 'tomo' : 'tomos'}` : ''}
-      </Text>
-    </View>
-  );
-}
+export const statusColor = (st: string | null) =>
+  st === 'Abierta' ? C.green : st === 'Cerrada' ? C.accent : st === 'Cancelada' ? C.red : st === 'Pausada' ? C.amber : C.dim;
 
 export interface Opt {
   key: string;
   label: string;
 }
 
-/** Bottom-sheet single-choice picker with optional (remote) search. Safe for Android nav bars. */
+/** Bottom-sheet single-choice picker using safe Fabric Modal structure. */
 export function PickerModal({
   visible,
   title,
@@ -300,58 +357,61 @@ export function PickerModal({
     const f = t ? options.filter((o) => matches(o.label, t)) : options;
     return f.slice(0, 300);
   }, [options, q]);
+  if (!visible) return null;
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <Pressable style={p.backdrop} onPress={onClose} accessibilityLabel="Cerrar selector" />
-      <View style={[p.sheet, { paddingBottom: S.lg + insets.bottom }]}>
-        <View style={p.grip} />
-        <View style={p.head}>
-          <Text style={p.title} numberOfLines={1}>{title}</Text>
-          {loading ? <ActivityIndicator color={C.accent} style={{ marginRight: S.md }} /> : null}
-          <Pressable onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel="Cerrar">
-            <Ionicons name="close" size={24} color={C.dim} />
-          </Pressable>
-        </View>
-        {searchable && (
-          <TextInput
-            value={q}
-            onChangeText={setQ}
-            placeholder="Buscar…"
-            placeholderTextColor={C.dim}
-            autoCorrect={false}
-            style={p.search}
+    <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+      <View style={p.modalRoot}>
+        <Pressable style={[StyleSheet.absoluteFill, p.backdrop]} onPress={onClose} accessibilityLabel="Cerrar selector" />
+        <View style={[p.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+          <View style={p.grip} />
+          <View style={p.head}>
+            <Text style={p.title} numberOfLines={1}>{title}</Text>
+            {loading ? <ActivityIndicator color={C.accent} style={{ marginRight: S.md }} /> : null}
+            <Pressable onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel="Cerrar">
+              <Ionicons name="close" size={22} color={C.dim} />
+            </Pressable>
+          </View>
+          {searchable && (
+            <TextInput
+              value={q}
+              onChangeText={setQ}
+              placeholder="Buscar…"
+              placeholderTextColor={C.muted}
+              autoCorrect={false}
+              style={p.search}
+            />
+          )}
+          <FlatList
+            data={allLabel ? [{ key: '__all', label: allLabel }, ...list] : list}
+            keyExtractor={(o) => o.key}
+            keyboardShouldPersistTaps="handled"
+            style={{ flexGrow: 0 }}
+            renderItem={({ item }) => {
+              const on = item.key === '__all' ? selected == null : selected === item.key;
+              return (
+                <Pressable
+                  onPress={() => {
+                    onSelect(item.key === '__all' ? null : item.key);
+                    onClose();
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on }}
+                  style={({ pressed }) => [p.row, on && { backgroundColor: C.accentSoft }, pressed && { opacity: 0.76 }]}
+                >
+                  <Text style={[p.rowT, on && { color: C.accent, fontWeight: '700' }]} numberOfLines={2}>
+                    {item.label}
+                  </Text>
+                  {on ? <Ionicons name="checkmark" size={18} color={C.accent} /> : null}
+                </Pressable>
+              );
+            }}
+            ListEmptyComponent={
+              <Text style={[T.body, { color: C.dim, padding: S.xl, textAlign: 'center' }]}>
+                {loading ? 'Buscando…' : 'Sin resultados'}
+              </Text>
+            }
           />
-        )}
-        <FlatList
-          data={allLabel ? [{ key: '__all', label: allLabel }, ...list] : list}
-          keyExtractor={(o) => o.key}
-          keyboardShouldPersistTaps="handled"
-          style={{ flexGrow: 0 }}
-          renderItem={({ item }) => {
-            const on = item.key === '__all' ? selected == null : selected === item.key;
-            return (
-              <Pressable
-                onPress={() => {
-                  onSelect(item.key === '__all' ? null : item.key);
-                  onClose();
-                }}
-                accessibilityRole="button"
-                accessibilityState={{ selected: on }}
-                style={({ pressed }) => [p.row, on && { backgroundColor: C.accentSoft }, pressed && { opacity: 0.78 }]}
-              >
-                <Text style={[p.rowT, on && { color: C.accent, fontWeight: '800' }]} numberOfLines={2}>
-                  {item.label}
-                </Text>
-                {on ? <Ionicons name="checkmark" size={18} color={C.accent} /> : null}
-              </Pressable>
-            );
-          }}
-          ListEmptyComponent={
-            <Text style={[T.body, { color: C.dim, padding: S.xl, textAlign: 'center' }]}>
-              {loading ? 'Buscando…' : 'Sin resultados'}
-            </Text>
-          }
-        />
+        </View>
       </View>
     </Modal>
   );
@@ -364,7 +424,7 @@ export interface SheetAction {
   onPress: () => void;
 }
 
-/** Bottom-sheet action menu with one-handed reachability and safe area padding. */
+/** Bottom-sheet action menu using safe Fabric Modal structure. */
 export function ActionSheet({
   visible,
   title,
@@ -379,45 +439,47 @@ export function ActionSheet({
   const insets = useSafeAreaInsets();
   if (!visible) return null;
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <Pressable style={p.backdrop} onPress={onClose} accessibilityLabel="Cerrar acciones" />
-      <View style={[p.sheet, { paddingBottom: S.lg + insets.bottom }]}>
-        <View style={p.grip} />
-        <View style={p.head}>
-          <Text style={p.title} numberOfLines={1}>{title}</Text>
-          <Pressable onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel="Cerrar">
-            <Ionicons name="close" size={24} color={C.dim} />
-          </Pressable>
-        </View>
-        <View style={{ gap: S.xs }}>
-          {actions.map((a) => (
-            <Pressable
-              key={a.label}
-              onPress={() => {
-                onClose();
-                a.onPress();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={a.label}
-              style={({ pressed }) => [
-                p.actionRow,
-                a.danger && { backgroundColor: C.redSoft, borderColor: C.red },
-                pressed && { opacity: 0.78 },
-              ]}
-            >
-              {a.icon ? (
-                <Ionicons
-                  name={a.icon}
-                  size={19}
-                  color={a.danger ? C.red : C.text}
-                  style={{ marginRight: S.md }}
-                />
-              ) : null}
-              <Text style={[T.body, { color: a.danger ? C.red : C.text, fontWeight: '700', flex: 1 }]}>
-                {a.label}
-              </Text>
+    <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+      <View style={p.modalRoot}>
+        <Pressable style={[StyleSheet.absoluteFill, p.backdrop]} onPress={onClose} accessibilityLabel="Cerrar acciones" />
+        <View style={[p.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+          <View style={p.grip} />
+          <View style={p.head}>
+            <Text style={p.title} numberOfLines={1}>{title}</Text>
+            <Pressable onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel="Cerrar">
+              <Ionicons name="close" size={22} color={C.dim} />
             </Pressable>
-          ))}
+          </View>
+          <View style={{ gap: S.xs }}>
+            {actions.map((a) => (
+              <Pressable
+                key={a.label}
+                onPress={() => {
+                  onClose();
+                  a.onPress();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={a.label}
+                style={({ pressed }) => [
+                  p.actionRow,
+                  a.danger && { backgroundColor: C.redSoft },
+                  pressed && { opacity: 0.76 },
+                ]}
+              >
+                {a.icon ? (
+                  <Ionicons
+                    name={a.icon}
+                    size={19}
+                    color={a.danger ? C.red : C.text}
+                    style={{ marginRight: S.md }}
+                  />
+                ) : null}
+                <Text style={[T.body, { color: a.danger ? C.red : C.text, fontWeight: '600', flex: 1 }]}>
+                  {a.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
         </View>
       </View>
     </Modal>
@@ -425,11 +487,61 @@ export function ActionSheet({
 }
 
 const s = StyleSheet.create({
+  cover: {
+    backgroundColor: C.card2,
+    borderRadius: R.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: C.border,
+  },
+  divider: { height: StyleSheet.hairlineWidth, backgroundColor: C.border },
+  segTrack: {
+    flexDirection: 'row',
+    backgroundColor: C.card,
+    borderRadius: R.md,
+    padding: 3,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: C.border,
+  },
+  segItem: {
+    flex: 1,
+    paddingVertical: S.sm - 1,
+    paddingHorizontal: S.sm,
+    borderRadius: R.sm - 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segItemActive: { backgroundColor: C.card2 },
+  segText: { ...T.label, color: C.dim },
+  segTextActive: { color: C.text, fontWeight: '700' },
+  iconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: R.md,
+    backgroundColor: C.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: C.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  iconBadge: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    minWidth: 16,
+    height: 16,
+    borderRadius: R.pill,
+    backgroundColor: C.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+  },
+  iconBadgeT: { ...T.badge, fontSize: 9, color: C.onAccent },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: C.border,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: C.borderStrong,
     backgroundColor: C.card,
     paddingHorizontal: S.md,
     paddingVertical: S.xs + 1,
@@ -441,36 +553,33 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    minHeight: 46,
     paddingVertical: S.md,
     paddingHorizontal: S.lg,
     borderRadius: R.md,
   },
-  track: { height: 5, borderRadius: R.pill, backgroundColor: C.card2, overflow: 'hidden' },
+  track: { borderRadius: R.pill, backgroundColor: C.card2, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: R.pill },
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: S.md,
-    marginTop: S.sm,
-    marginBottom: S.xs,
+    height: 44,
     backgroundColor: C.card,
-    borderRadius: R.lg,
+    borderRadius: R.md,
     paddingHorizontal: S.md,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: C.border,
   },
-  searchInput: { ...T.card, fontWeight: '400', flex: 1, color: C.text, paddingVertical: S.sm + 2 },
+  searchInput: { ...T.body, fontSize: 15, flex: 1, color: C.text, paddingVertical: 0 },
   empty: { padding: S.xxl + S.lg, alignItems: 'center' },
-  sectionWrap: { marginTop: S.lg, marginBottom: S.sm, paddingHorizontal: S.md },
+  sectionWrap: { marginTop: S.lg, marginBottom: S.sm, paddingHorizontal: S.lg },
   errBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: C.amberSoft,
-    borderWidth: 1,
-    borderColor: C.border,
     borderLeftWidth: 3,
     borderLeftColor: C.amber,
-    marginHorizontal: S.md,
+    marginHorizontal: S.lg,
     marginVertical: S.xs,
     paddingHorizontal: S.md,
     paddingVertical: S.sm,
@@ -483,44 +592,36 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     padding: S.xxl,
   },
-  statusPill: {
-    borderWidth: 1,
-    backgroundColor: C.card,
-    borderRadius: R.md,
-    paddingHorizontal: S.md,
-    paddingVertical: S.xs,
-  },
 });
 
 const p = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: C.backdrop },
+  modalRoot: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { backgroundColor: C.backdrop },
   sheet: {
     backgroundColor: C.card,
     borderTopLeftRadius: R.sheet,
     borderTopRightRadius: R.sheet,
-    borderTopWidth: 1,
-    borderColor: C.border,
-    maxHeight: '78%',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: C.borderStrong,
+    maxHeight: '80%',
     paddingTop: S.md,
-    paddingHorizontal: S.md,
+    paddingHorizontal: S.lg,
   },
   grip: {
     alignSelf: 'center',
-    width: 40,
+    width: 36,
     height: 4,
     borderRadius: R.pill,
     backgroundColor: C.borderStrong,
     marginBottom: S.md,
   },
-  head: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: S.xxs, marginBottom: S.sm },
+  head: { flexDirection: 'row', alignItems: 'center', marginBottom: S.md },
   title: { ...T.title, fontSize: 17, flex: 1, color: C.text },
   search: {
-    ...T.card,
-    fontWeight: '400',
+    ...T.body,
+    fontSize: 15,
     backgroundColor: C.card2,
     color: C.text,
-    borderWidth: 1,
-    borderColor: C.border,
     borderRadius: R.md,
     paddingHorizontal: S.md,
     paddingVertical: S.sm + 2,
@@ -529,17 +630,17 @@ const p = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 46,
     paddingVertical: S.md,
     paddingHorizontal: S.md,
     borderRadius: R.sm,
   },
-  rowT: { ...T.card, fontWeight: '500', flex: 1, color: C.text },
+  rowT: { ...T.body, fontSize: 15, flex: 1, color: C.text },
   actionRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 48,
     backgroundColor: C.card2,
-    borderWidth: 1,
-    borderColor: C.border,
     paddingVertical: S.md,
     paddingHorizontal: S.lg,
     borderRadius: R.md,

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { Image } from 'expo-image';
 import * as Sharing from 'expo-sharing';
@@ -9,7 +10,7 @@ import { File, Paths } from 'expo-file-system';
 import { useQuery } from '../../src/db/useQuery';
 import * as repo from '../../src/db/repo';
 import { resolveLegacyEditions, syncActiveEditions, syncNovedades } from '../../src/services/scraper';
-import { Btn, ErrorBanner, ProgressBar } from '../../src/components/ui';
+import { Divider, ErrorBanner, ProgressBar } from '../../src/components/ui';
 import { C, R, S, T } from '../../src/theme';
 import { eur } from '../../src/lib/filters';
 import type { Stats } from '../../src/types';
@@ -28,14 +29,44 @@ const INITIAL_STATS: Stats = {
   topPublishers: [],
 };
 
-const Stat = ({ label, value }: { label: string; value: string }) => (
-  <View style={s.statCard}>
-    <Text style={s.statLabel} numberOfLines={1}>{label}</Text>
-    <Text style={s.statValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-      {value}
-    </Text>
-  </View>
-);
+function SettingRow({
+  icon,
+  title,
+  subtitle,
+  onPress,
+  loading,
+  accent,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  title: string;
+  subtitle?: string;
+  onPress: () => void;
+  loading?: boolean;
+  accent?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={loading ? undefined : onPress}
+      disabled={loading}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      style={({ pressed }) => [s.settingRow, pressed && { backgroundColor: C.card2 }]}
+    >
+      <View style={[s.settingIcon, accent && { backgroundColor: C.accentSoft }]}>
+        {loading ? (
+          <ActivityIndicator size="small" color={accent ? C.accent : C.text} />
+        ) : (
+          <Ionicons name={icon} size={18} color={accent ? C.accent : C.text} />
+        )}
+      </View>
+      <View style={s.settingText}>
+        <Text style={s.settingTitle}>{title}</Text>
+        {subtitle ? <Text style={s.settingSub} numberOfLines={1}>{subtitle}</Text> : null}
+      </View>
+      <Ionicons name="chevron-forward" size={16} color={C.muted} />
+    </Pressable>
+  );
+}
 
 export default function Perfil() {
   const focused = useIsFocused();
@@ -51,7 +82,7 @@ export default function Perfil() {
   const [postSyncing, setPostSyncing] = useState(false);
   const [syncing, setSyncing] = useState<{ done: number; total: number } | null>(null);
 
-  const appVersion = Constants.expoConfig?.version ?? '2.2.0';
+  const appVersion = Constants.expoConfig?.version ?? '3.0.0';
 
   const exportDb = async () => {
     if (exporting) return;
@@ -158,6 +189,7 @@ export default function Perfil() {
   };
 
   const pct = st.owned ? Math.round((st.read / st.owned) * 100) : 0;
+  const wishTotal = st.wishNow + st.wishMonth + st.wishLater;
 
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.content}>
@@ -173,71 +205,148 @@ export default function Perfil() {
         <ActivityIndicator color={C.accent} style={s.loader} />
       ) : (
         <>
-          <View style={s.statGrid}>
-            <Stat label="Tomos en posesión" value={String(st.owned)} />
-            <Stat label="Valor de la colección" value={eur(st.value)} />
-            <Stat label="Series empezadas" value={String(st.started)} />
-            <Stat label="Series completadas" value={String(st.completed)} />
+          {/* Bloque unificado de métricas */}
+          <View style={s.metricsBox}>
+            <View style={s.metricsRow}>
+              <View style={s.metricCell}>
+                <Text style={s.metricVal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>
+                  {st.owned}
+                </Text>
+                <Text style={s.metricLbl}>Tomos</Text>
+              </View>
+              <View style={s.vDiv} />
+              <View style={s.metricCell}>
+                <Text style={s.metricVal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>
+                  {eur(st.value)}
+                </Text>
+                <Text style={s.metricLbl}>Valor</Text>
+              </View>
+            </View>
+            <Divider />
+            <View style={s.metricsRow}>
+              <View style={s.metricCell}>
+                <Text style={s.metricVal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>
+                  {st.started}
+                </Text>
+                <Text style={s.metricLbl}>Series empezadas</Text>
+              </View>
+              <View style={s.vDiv} />
+              <View style={s.metricCell}>
+                <Text style={s.metricVal} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>
+                  {st.completed}
+                </Text>
+                <Text style={s.metricLbl}>Completas</Text>
+              </View>
+            </View>
           </View>
 
-          <View style={s.card}>
-            <Text style={s.cardLabel}>Lectura (leídos / tenidos)</Text>
-            <Text style={s.readingValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-              {pct}% · {st.read}/{st.owned}
-            </Text>
-            <ProgressBar value={st.owned ? st.read / st.owned : 0} color={C.green} />
+          {/* Progreso de lectura */}
+          <View style={s.section}>
+            <View style={s.sectionHead}>
+              <Text style={s.sectionTitle}>Lectura</Text>
+              <Text style={s.sectionStat}>
+                {pct}% · {st.read}/{st.owned}
+              </Text>
+            </View>
+            <ProgressBar value={st.owned ? st.read / st.owned : 0} color={C.green} height={5} />
           </View>
 
-          <View style={s.card}>
-            <Text style={s.cardTitle}>Presupuesto de la lista de deseos</Text>
-            <Text style={s.wishSub}>
+          <Divider style={s.secDivider} />
+
+          {/* Presupuesto de deseos */}
+          <View style={s.section}>
+            <View style={s.sectionHead}>
+              <Text style={s.sectionTitle}>Presupuesto de deseos</Text>
+              <Text style={s.sectionStat}>{eur(wishTotal)}</Text>
+            </View>
+            <Text style={s.budgetSub}>
               {st.wishCount} {st.wishCount === 1 ? 'tomo' : 'tomos'} en {st.wishEditions}{' '}
               {st.wishEditions === 1 ? 'colección' : 'colecciones'}
             </Text>
-            <Text style={[s.wishLine, { color: C.green, marginTop: S.xs }]}>Ya a la venta: {eur(st.wishNow)}</Text>
-            <Text style={[s.wishLine, { color: C.amber }]}>Sale este mes: {eur(st.wishMonth)}</Text>
-            <Text style={[s.wishLine, { color: C.dim }]}>Más adelante / sin fecha: {eur(st.wishLater)}</Text>
-            <Text style={s.wishTotal}>Total: {eur(st.wishNow + st.wishMonth + st.wishLater)}</Text>
+            <View style={s.budgetRows}>
+              <View style={s.budgetLine}>
+                <Text style={[s.budgetLbl, { color: C.green }]}>Ya a la venta</Text>
+                <Text style={s.budgetVal}>{eur(st.wishNow)}</Text>
+              </View>
+              <View style={s.budgetLine}>
+                <Text style={[s.budgetLbl, { color: C.amber }]}>Sale este mes</Text>
+                <Text style={s.budgetVal}>{eur(st.wishMonth)}</Text>
+              </View>
+              <View style={s.budgetLine}>
+                <Text style={s.budgetLbl}>Más adelante / sin fecha</Text>
+                <Text style={s.budgetVal}>{eur(st.wishLater)}</Text>
+              </View>
+            </View>
           </View>
 
           {st.topPublishers.length > 0 ? (
-            <View style={s.card}>
-              <Text style={[s.cardTitle, { marginBottom: S.sm }]}>Top editoriales</Text>
-              {st.topPublishers.map((p) => (
-                <View key={p.name} style={s.pubItem}>
-                  <View style={s.pubRow}>
-                    <Text style={s.pubName} numberOfLines={1}>
-                      {p.name}
-                    </Text>
-                    <Text style={s.pubCount}>
-                      {p.count} {p.count === 1 ? 'tomo' : 'tomos'}
-                    </Text>
+            <>
+              <Divider style={s.secDivider} />
+              <View style={s.section}>
+                <Text style={[s.sectionTitle, { marginBottom: S.md }]}>Top editoriales</Text>
+                {st.topPublishers.map((p) => (
+                  <View key={p.name} style={s.pubItem}>
+                    <View style={s.pubRow}>
+                      <Text style={s.pubName} numberOfLines={1}>
+                        {p.name}
+                      </Text>
+                      <Text style={s.pubCount}>
+                        {p.count} {p.count === 1 ? 'tomo' : 'tomos'}
+                      </Text>
+                    </View>
+                    <ProgressBar value={st.owned ? p.count / st.owned : 0} height={3} />
                   </View>
-                  <ProgressBar value={st.owned ? p.count / st.owned : 0} />
-                </View>
-              ))}
-            </View>
+                ))}
+              </View>
+            </>
           ) : null}
         </>
       )}
 
-      <View style={s.actionsWrap}>
-        <Text style={s.cardTitle}>Sincronización y datos</Text>
-        <Btn
-          label={syncing ? `Actualizando (${syncing.done}/${syncing.total})…` : 'Actualizar series abiertas'}
-          icon="sync"
-          kind="primary"
+      <Divider style={s.secDivider} />
+
+      <Text style={s.groupLabel}>DATOS Y SINCRONIZACIÓN</Text>
+      <View style={s.settingsGroup}>
+        <SettingRow
+          icon="sync-outline"
+          title={syncing ? `Actualizando (${syncing.done}/${syncing.total})…` : 'Actualizar series abiertas'}
+          subtitle="Comprueba nuevos tomos en listadomanga.es"
           loading={!!syncing}
+          accent
           onPress={refreshActive}
         />
-        {syncing && syncing.total > 0 ? <ProgressBar value={syncing.done / syncing.total} color={C.accent} /> : null}
-        <Btn label="Exportar copia (JSON)" icon="download" loading={exporting} onPress={exportDb} />
-        <Btn label="Importar copia (JSON v1 / v2)" icon="push" loading={importing} onPress={handleImport} />
-        <Btn label="Limpiar caché de imágenes" icon="trash" onPress={clearImages} />
+        {syncing && syncing.total > 0 ? (
+          <View style={s.syncProg}>
+            <ProgressBar value={syncing.done / syncing.total} color={C.accent} height={3} />
+          </View>
+        ) : null}
+        <Divider style={s.rowDiv} />
+        <SettingRow
+          icon="download-outline"
+          title="Exportar copia de seguridad"
+          subtitle="Archivo JSON portátil con toda tu colección"
+          loading={exporting}
+          onPress={exportDb}
+        />
+        <Divider style={s.rowDiv} />
+        <SettingRow
+          icon="push-outline"
+          title="Importar copia de seguridad"
+          subtitle="Compatible con backups v1.2 y v2.x"
+          loading={importing}
+          onPress={handleImport}
+        />
+        <Divider style={s.rowDiv} />
+        <SettingRow
+          icon="trash-outline"
+          title="Limpiar caché de imágenes"
+          subtitle="Libera espacio en disco sin borrar tu colección"
+          onPress={clearImages}
+        />
       </View>
 
       <Text style={s.footer}>
-        Mangas {appVersion} · Datos de listadomanga.es · Todo se guarda en tu dispositivo
+        Mangas {appVersion} · Datos de listadomanga.es · 100% local en tu dispositivo
       </Text>
     </ScrollView>
   );
@@ -245,51 +354,82 @@ export default function Perfil() {
 
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
-  content: { padding: S.sm, paddingBottom: S.xxl + S.lg },
+  content: { paddingTop: S.sm, paddingBottom: S.xxl + S.lg },
   loader: { marginVertical: S.xxl },
   syncBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: C.accentSoft,
-    borderWidth: 1,
-    borderColor: C.accentBorder,
     borderRadius: R.md,
     paddingHorizontal: S.md,
     paddingVertical: S.sm,
-    margin: S.xxs,
+    marginHorizontal: S.lg,
+    marginBottom: S.md,
   },
   syncBannerT: { ...T.caption, color: C.text, flex: 1 },
-  statGrid: { flexDirection: 'row', flexWrap: 'wrap' },
-  statCard: {
-    flex: 1,
-    minWidth: '45%',
+  metricsBox: {
+    marginHorizontal: S.lg,
     backgroundColor: C.card,
-    borderWidth: 1,
-    borderColor: C.border,
-    padding: S.md + 2,
     borderRadius: R.lg,
-    margin: S.xxs,
-  },
-  statLabel: { ...T.caption, color: C.dim },
-  statValue: { ...T.display, color: C.text, marginTop: S.xxs },
-  card: {
-    backgroundColor: C.card,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: C.border,
-    padding: S.md + 2,
-    borderRadius: R.lg,
-    margin: S.xxs,
+    overflow: 'hidden',
   },
-  cardLabel: { ...T.caption, color: C.dim },
-  cardTitle: { ...T.section, color: C.text },
-  readingValue: { ...T.display, color: C.text, marginVertical: S.xxs },
-  wishSub: { ...T.body, color: C.dim, marginTop: S.xs },
-  wishLine: { ...T.body, marginTop: 2 },
-  wishTotal: { ...T.body, color: C.text, fontWeight: '700', marginTop: S.xs },
-  pubItem: { marginBottom: S.sm },
-  pubRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: S.xxs },
+  metricsRow: { flexDirection: 'row', alignItems: 'center' },
+  metricCell: { flex: 1, paddingVertical: S.lg, paddingHorizontal: S.md, alignItems: 'center' },
+  metricVal: { ...T.display, color: C.text },
+  metricLbl: { ...T.caption, color: C.dim, marginTop: 2 },
+  vDiv: { width: StyleSheet.hairlineWidth, height: '60%', backgroundColor: C.border },
+  section: { paddingHorizontal: S.lg, paddingVertical: S.lg },
+  sectionHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: S.sm },
+  sectionTitle: { ...T.section, color: C.text },
+  sectionStat: { ...T.label, color: C.text, fontWeight: '700' },
+  secDivider: { marginHorizontal: S.lg },
+  budgetSub: { ...T.caption, color: C.muted, marginBottom: S.sm },
+  budgetRows: { gap: S.xs },
+  budgetLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  budgetLbl: { ...T.body, color: C.dim },
+  budgetVal: { ...T.body, color: C.text, fontWeight: '600' },
+  pubItem: { marginBottom: S.md },
+  pubRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: S.xs },
   pubName: { ...T.label, color: C.text, flex: 1, marginRight: S.sm },
   pubCount: { ...T.caption, color: C.dim },
-  actionsWrap: { margin: S.xxs, marginTop: S.md, gap: S.sm },
-  footer: { ...T.micro, fontWeight: '400', color: C.muted, textAlign: 'center', marginTop: S.xxl },
+  groupLabel: {
+    ...T.badge,
+    color: C.muted,
+    letterSpacing: 0.6,
+    paddingHorizontal: S.lg,
+    paddingTop: S.lg,
+    paddingBottom: S.sm,
+  },
+  settingsGroup: {
+    marginHorizontal: S.lg,
+    backgroundColor: C.card,
+    borderRadius: R.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: C.border,
+    overflow: 'hidden',
+  },
+  settingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 58,
+    paddingHorizontal: S.md,
+    paddingVertical: S.md,
+  },
+  settingIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: R.sm,
+    backgroundColor: C.card2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: S.md,
+  },
+  settingText: { flex: 1, marginRight: S.sm },
+  settingTitle: { ...T.body, color: C.text, fontWeight: '600' },
+  settingSub: { ...T.caption, color: C.muted, marginTop: 1 },
+  rowDiv: { marginLeft: S.md + 34 + S.md },
+  syncProg: { paddingHorizontal: S.md, paddingBottom: S.sm },
+  footer: { ...T.micro, fontWeight: '400', color: C.muted, textAlign: 'center', marginTop: S.xxl, paddingHorizontal: S.lg },
 });

@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router, useIsFocused } from 'expo-router';
 import { useQuery } from '../../src/db/useQuery';
 import * as repo from '../../src/db/repo';
 import { EditionRow } from '../../src/components/EditionRow';
-import { FilterBar } from '../../src/components/FilterBar';
-import { Chip, Cover, Empty, ErrorBanner, SearchInput } from '../../src/components/ui';
+import { FilterSheet, countActiveFilters } from '../../src/components/FilterSheet';
+import { Cover, Empty, ErrorBanner, IconBtn, SearchInput, SegmentedControl } from '../../src/components/ui';
 import { C, R, S, T } from '../../src/theme';
 import { DEFAULT_FILTERS, applyFilters, eur, fmtDate, isOut } from '../../src/lib/filters';
 import { matches } from '../../src/lib/search';
@@ -23,6 +23,7 @@ export default function Deseos() {
   const [mode, setMode] = useState<Mode>('editions');
   const [q, setQ] = useState('');
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [buying, setBuying] = useState<Set<number>>(() => new Set());
 
   const { data: all, loading: edLoading, error: edError, refetch: refetchEd } = useQuery(
@@ -40,10 +41,8 @@ export default function Deseos() {
     focused,
   );
 
-  // Colecciones filtradas con FilterBar + q (para modo Por colección)
   const list = useMemo(() => applyFilters(all, filters, q, { priceField: 'wish_price' }), [all, filters, q]);
 
-  // IDs de colecciones que pasan los filtros de FilterBar (sin q) para aplicarlos también en modo Por tomos
   const allowedIds = useMemo(
     () => new Set(applyFilters(all, filters, '', { priceField: 'wish_price' }).map((e) => e.id)),
     [all, filters],
@@ -74,7 +73,6 @@ export default function Deseos() {
     return out;
   }, [mode, filteredVols, today]);
 
-  // Resumen coherente con el modo activo y los filtros aplicados
   const summary = useMemo(() => {
     if (mode === 'volumes') {
       const edCount = new Set(filteredVols.map((v) => v.edition_id)).size;
@@ -111,6 +109,7 @@ export default function Deseos() {
     refetchVol();
   };
   const loading = (mode === 'editions' ? edLoading : volLoading) && all.length === 0;
+  const activeCount = countActiveFilters(filters, false);
 
   return (
     <View style={s.screen}>
@@ -118,16 +117,35 @@ export default function Deseos() {
         {error ? <ErrorBanner text="No se pudo cargar tu lista de deseos." onRetry={retry} /> : null}
         {all.length > 0 ? (
           <>
-            <Text style={s.summary}>
-              {summary.collections} {summary.collections === 1 ? 'colección' : 'colecciones'} · {summary.volumes}{' '}
-              {summary.volumes === 1 ? 'tomo' : 'tomos'} · {eur(summary.price)}
-            </Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.modeRow}>
-              <Chip label="Por colección" icon="albums" active={mode === 'editions'} onPress={() => setMode('editions')} />
-              <Chip label={`Por tomos (${filteredVols.length})`} icon="book" active={mode === 'volumes'} onPress={() => setMode('volumes')} />
-            </ScrollView>
-            <SearchInput value={q} onChangeText={setQ} placeholder="Buscar en deseos…" />
-            <FilterBar filters={filters} onChange={setFilters} source={all} showState={false} />
+            <View style={s.summaryBar}>
+              <View>
+                <Text style={s.summaryPrice}>{eur(summary.price)}</Text>
+                <Text style={s.summaryMeta}>
+                  {summary.collections} {summary.collections === 1 ? 'colección' : 'colecciones'} · {summary.volumes}{' '}
+                  {summary.volumes === 1 ? 'tomo pendiente' : 'tomos pendientes'}
+                </Text>
+              </View>
+            </View>
+            <View style={s.segWrap}>
+              <SegmentedControl
+                options={[
+                  { key: 'editions', label: 'Colecciones' },
+                  { key: 'volumes', label: `Tomos (${filteredVols.length})` },
+                ]}
+                value={mode}
+                onChange={setMode}
+              />
+            </View>
+            <View style={s.toolbar}>
+              <SearchInput value={q} onChangeText={setQ} placeholder="Buscar en deseos…" style={s.searchFlex} />
+              <IconBtn
+                icon="options-outline"
+                onPress={() => setFilterOpen(true)}
+                badge={activeCount}
+                active={activeCount > 0 || filters.sort !== 'alpha'}
+                accessibilityLabel="Filtros y orden"
+              />
+            </View>
           </>
         ) : null}
       </View>
@@ -157,26 +175,42 @@ export default function Deseos() {
             const out = isOut(v, today);
             const busy = buying.has(v.id);
             return (
-              <Pressable
-                onPress={() => router.push(`/edition/${v.edition_id}`)}
-                style={({ pressed }) => [s.volRow, pressed && s.rowPressed]}
-              >
-                <Cover uri={v.cover_url} style={s.cover} />
-                <View style={s.volBody}>
-                  <Text style={s.volTitle} numberOfLines={2}>
-                    {v.title}
-                  </Text>
-                  <Text style={s.volSub} numberOfLines={1}>
-                    {v.edition_name}{v.publisher ? ` · ${v.publisher}` : ''}
-                  </Text>
-                  <Text style={[s.volDate, { color: out ? C.green : C.amber }]} numberOfLines={1}>
-                    {fmtDate(v.release_date, v.release_date_approx)}{v.price != null ? ` · ${eur(v.price)}` : ''}
-                  </Text>
-                </View>
+              <View style={s.volRow}>
+                <Pressable
+                  onPress={() => router.push(`/edition/${v.edition_id}`)}
+                  style={({ pressed }) => [s.volMain, pressed && { opacity: 0.72 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={v.title}
+                >
+                  <Cover uri={v.cover_url} style={s.cover} />
+                  <View style={s.volBody}>
+                    <Text style={s.volTitle} numberOfLines={2}>
+                      {v.title}
+                    </Text>
+                    <Text style={s.volSub} numberOfLines={1}>
+                      {v.edition_name}{v.publisher ? ` · ${v.publisher}` : ''}
+                    </Text>
+                    <Text style={[s.volDate, { color: out ? C.green : C.amber }]} numberOfLines={1}>
+                      {fmtDate(v.release_date, v.release_date_approx)}{v.price != null ? ` · ${eur(v.price)}` : ''}
+                    </Text>
+                  </View>
+                </Pressable>
                 {out ? (
-                  <Chip label={busy ? '…' : 'Tengo'} icon="library" disabled={busy} onPress={() => markBought(v)} />
+                  <Pressable
+                    onPress={() => markBought(v)}
+                    disabled={busy}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Marcar ${v.title} como comprado`}
+                    style={({ pressed }) => [s.tengoBtn, pressed && { opacity: 0.75 }]}
+                  >
+                    {busy ? (
+                      <ActivityIndicator size="small" color={C.accent} />
+                    ) : (
+                      <Text style={s.tengoT}>Tengo</Text>
+                    )}
+                  </Pressable>
                 ) : null}
-              </Pressable>
+              </View>
             );
           }}
         />
@@ -203,51 +237,77 @@ export default function Deseos() {
           keyboardShouldPersistTaps="handled"
         />
       )}
+
+      <FilterSheet
+        visible={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        filters={filters}
+        onChange={setFilters}
+        source={all}
+        showState={false}
+      />
     </View>
   );
 }
 
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
-  fixedTop: { paddingBottom: S.xxs },
-  summary: {
-    ...T.section,
-    color: C.text,
-    paddingHorizontal: S.md,
-    paddingTop: S.sm,
-    paddingBottom: S.xxs,
+  fixedTop: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: C.border,
+    paddingBottom: S.sm,
   },
-  modeRow: {
-    paddingHorizontal: S.md,
-    paddingVertical: S.xxs,
+  summaryBar: {
+    paddingHorizontal: S.lg,
+    paddingTop: S.sm,
+    paddingBottom: S.xs,
+  },
+  summaryPrice: { ...T.display, color: C.text },
+  summaryMeta: { ...T.caption, color: C.dim, marginTop: 2 },
+  segWrap: { paddingHorizontal: S.lg, marginTop: S.xs },
+  toolbar: {
+    flexDirection: 'row',
     alignItems: 'center',
     gap: S.sm,
+    paddingHorizontal: S.lg,
+    marginTop: S.sm,
   },
+  searchFlex: { flex: 1 },
   groupHeader: {
-    ...T.body,
-    fontWeight: '800',
-    color: C.accent,
-    paddingHorizontal: S.md,
-    paddingTop: S.md,
-    paddingBottom: S.xxs,
+    ...T.badge,
+    color: C.muted,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    paddingHorizontal: S.lg,
+    paddingTop: S.lg,
+    paddingBottom: S.xs,
   },
   volRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: C.card,
-    borderWidth: 1,
-    borderColor: C.border,
-    marginHorizontal: S.md,
-    marginVertical: S.xxs,
-    padding: S.md,
-    borderRadius: R.lg,
+    paddingHorizontal: S.lg,
+    paddingVertical: S.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: C.border,
   },
-  rowPressed: { borderColor: C.borderStrong, opacity: 0.9 },
-  cover: { width: 46, height: 68 },
-  volBody: { flex: 1, marginLeft: S.md, marginRight: S.sm },
-  volTitle: { ...T.body, fontWeight: '700', color: C.text },
-  volSub: { ...T.caption, color: C.dim, marginTop: 2 },
+  volMain: { flex: 1, flexDirection: 'row', alignItems: 'center', marginRight: S.md },
+  cover: { width: 50, height: 75 },
+  volBody: { flex: 1, marginLeft: S.md },
+  volTitle: { ...T.card, color: C.text },
+  volSub: { ...T.caption, color: C.dim, marginTop: 3 },
   volDate: { ...T.caption, fontWeight: '600', marginTop: 2 },
+  tengoBtn: {
+    minHeight: 44,
+    minWidth: 78,
+    paddingHorizontal: S.md,
+    borderRadius: R.md,
+    backgroundColor: C.card2,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: C.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tengoT: { ...T.label, color: C.text, fontWeight: '700' },
   loader: { marginTop: S.xxl },
   listContent: { paddingBottom: S.xxl },
 });
