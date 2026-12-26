@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '../../src/db/useQuery';
 import * as repo from '../../src/db/repo';
 import { ensurePublisher } from '../../src/services/scraper';
 import { Cover, Empty, ErrorBanner, SearchInput } from '../../src/components/ui';
-import { C } from '../../src/theme';
+import { C, R, S, T } from '../../src/theme';
 import { matches } from '../../src/lib/search';
 
 export default function PublisherScreen() {
@@ -14,15 +15,27 @@ export default function PublisherScreen() {
   const validId = Number.isInteger(id) && id > 0;
   const [q, setQ] = useState('');
   const [loading, setLoading] = useState(validId);
+  const [refreshing, setRefreshing] = useState(false);
   const [err, setErr] = useState(false);
 
-  const { data: items } = useQuery(() => (validId ? repo.listPublisherEditions(id) : Promise.resolve([])), [id, validId], [], ['publishers']);
-  const { data: pub } = useQuery(() => (validId ? repo.getPublisherName(id) : Promise.resolve(null)), [id, validId], null as string | null, ['publishers', 'editions']);
+  const { data: items, loading: qLoading, error: qError, refetch } = useQuery(
+    () => (validId ? repo.listPublisherEditions(id) : Promise.resolve([])),
+    [id, validId],
+    [],
+    ['publishers'],
+  );
+  const { data: pub } = useQuery(
+    () => (validId ? repo.getPublisherName(id) : Promise.resolve(null)),
+    [id, validId],
+    null as string | null,
+    ['publishers', 'editions'],
+  );
 
   const load = useCallback(
     async (force = false) => {
       if (!validId) return;
-      setLoading(true);
+      if (force) setRefreshing(true);
+      else setLoading(true);
       setErr(false);
       try {
         await ensurePublisher(id, force);
@@ -30,9 +43,10 @@ export default function PublisherScreen() {
         setErr(true);
       } finally {
         setLoading(false);
+        setRefreshing(false);
       }
     },
-    [id, validId]
+    [id, validId],
   );
 
   useEffect(() => {
@@ -43,42 +57,72 @@ export default function PublisherScreen() {
 
   if (!validId) {
     return (
-      <View style={{ flex: 1 }}>
+      <View style={s.screen}>
         <Stack.Screen options={{ title: 'Editorial' }} />
-        <Empty text="Enlace de editorial no válido." />
+        <Empty icon="business-outline" text="Enlace de editorial no válido." />
       </View>
     );
   }
 
+  const initialBusy = (loading || qLoading) && items.length === 0;
+
   return (
-    <View style={{ flex: 1 }}>
+    <View style={s.screen}>
       <Stack.Screen options={{ title: pub ?? 'Editorial' }} />
-      <SearchInput value={q} onChangeText={setQ} placeholder="Filtrar catálogo…" loading={loading} />
-      {err ? <ErrorBanner text="Sin conexión: mostrando catálogo guardado." onRetry={() => load(true)} /> : null}
+      <View style={s.fixedTop}>
+        <SearchInput value={q} onChangeText={setQ} placeholder="Filtrar catálogo…" loading={loading} />
+        {qError ? <ErrorBanner text="No se pudo leer el catálogo guardado." onRetry={refetch} /> : null}
+        {err ? <ErrorBanner text="Sin conexión: mostrando catálogo guardado." onRetry={() => load(true)} /> : null}
+      </View>
       <FlashList
         data={list}
         keyExtractor={(i) => String(i.id)}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={C.accent} />}
         renderItem={({ item }) => (
           <Pressable
             onPress={() => router.push(`/edition/${item.id}`)}
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              backgroundColor: C.card,
-              marginHorizontal: 12,
-              marginVertical: 3,
-              padding: 10,
-              borderRadius: 10,
-            }}
+            style={({ pressed }) => [s.row, pressed && s.rowPressed]}
+            accessibilityRole="button"
+            accessibilityLabel={item.name}
           >
-            {item.cover_url ? <Cover uri={item.cover_url} style={{ width: 28, height: 40, marginRight: 10 }} /> : null}
-            <Text style={{ color: C.text, flex: 1 }}>{item.name}</Text>
+            <Cover uri={item.cover_url} style={s.cover} />
+            <Text style={s.name} numberOfLines={2}>
+              {item.name}
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color={C.muted} />
           </Pressable>
         )}
-        ListEmptyComponent={<Empty text={loading ? 'Cargando catálogo…' : err ? 'Sin conexión' : 'Sin series'} />}
-        contentContainerStyle={{ paddingBottom: 24 }}
+        ListEmptyComponent={
+          initialBusy ? (
+            <ActivityIndicator color={C.accent} style={s.loader} />
+          ) : (
+            <Empty icon="business-outline" text={err ? 'Sin conexión' : q.trim() ? 'Sin resultados' : 'Sin series'} />
+          )
+        }
+        contentContainerStyle={s.listContent}
         keyboardShouldPersistTaps="handled"
       />
     </View>
   );
 }
+
+const s = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: C.bg },
+  fixedTop: { paddingBottom: S.xxs },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.border,
+    marginHorizontal: S.md,
+    marginVertical: S.xxs,
+    padding: S.sm + 2,
+    borderRadius: R.lg,
+  },
+  rowPressed: { borderColor: C.borderStrong, opacity: 0.9 },
+  cover: { width: 42, height: 60 },
+  name: { ...T.card, flex: 1, color: C.text, marginHorizontal: S.md },
+  loader: { marginTop: S.xxl },
+  listContent: { paddingBottom: S.xxl },
+});

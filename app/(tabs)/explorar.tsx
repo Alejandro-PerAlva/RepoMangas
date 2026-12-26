@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '../../src/db/useQuery';
 import * as repo from '../../src/db/repo';
 import { ensureAuthor, ensurePublisher, search, type SearchResult } from '../../src/services/scraper';
 import { EditionRow } from '../../src/components/EditionRow';
 import { FilterBar } from '../../src/components/FilterBar';
-import { Empty, ErrorBanner, SearchInput, SectionTitle } from '../../src/components/ui';
-import { C } from '../../src/theme';
+import { Cover, Empty, ErrorBanner, SearchInput, SectionTitle } from '../../src/components/ui';
+import { C, R, S, T } from '../../src/theme';
 import { norm, rank } from '../../src/lib/search';
 import { DEFAULT_FILTERS, applyFilters, type Filters } from '../../src/lib/filters';
 import type { EditionSummary, LinkItem } from '../../src/types';
@@ -19,33 +20,40 @@ type Row =
   | { k: string; kind: 'remote' | 'author' | 'publisher'; item: LinkItem };
 
 export default function Explorar() {
+  const focused = useIsFocused();
   const params = useLocalSearchParams<{ format?: string; genre?: string; status?: string }>();
   const [q, setQ] = useState('');
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [remote, setRemote] = useState<SearchResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
   const [authorHits, setAuthorHits] = useState<LinkItem[]>([]);
   const [authorBusy, setAuthorBusy] = useState(false);
   const authorIds = useRef(new Map<string, number>());
   const authorTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const authorAbort = useRef<AbortController | null>(null);
 
-  const { data: all } = useQuery(repo.listAllEditions, [], [], ['editions', 'volumes']);
-  const { data: pubs } = useQuery(repo.listPublishers, [], [], ['publishers']);
-  const { data: auths } = useQuery(repo.listAuthors, [], [], ['authors']);
+  const { data: all, loading: allLoading, error: allError, refetch: refetchAll } = useQuery(
+    repo.listAllEditions,
+    [],
+    [],
+    ['editions', 'volumes'],
+    focused,
+  );
+  const { data: pubs } = useQuery(repo.listPublishers, [], [], ['publishers'], focused);
+  const { data: auths } = useQuery(repo.listAuthors, [], [], ['authors'], focused);
 
   const pubId = useMemo(
     () => pubs.find((p) => p.name === filters.publisher)?.id ?? all.find((e) => e.publisher === filters.publisher)?.publisher_id ?? null,
-    [pubs, all, filters.publisher]
+    [pubs, all, filters.publisher],
   );
   const authId = useMemo(
     () => (filters.author ? auths.find((a) => a.name === filters.author)?.id ?? authorIds.current.get(filters.author) ?? null : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [auths, filters.author, authorHits]
+    [auths, filters.author, authorHits],
   );
 
-  // Separate busy states so publisher & author loads don't clobber each other
   const [pubBusy, setPubBusy] = useState(false);
   const [authListBusy, setAuthListBusy] = useState(false);
 
@@ -53,45 +61,50 @@ export default function Explorar() {
     if (!pubId || !filters.publisher) return;
     let alive = true;
     setPubBusy(true);
-    ensurePublisher(pubId)
+    ensurePublisher(pubId, retryTick > 0)
       .then(() => { if (alive) setErr(null); })
       .catch(() => { if (alive) setErr('Sin conexión: catálogo de la editorial incompleto'); })
       .finally(() => { if (alive) setPubBusy(false); });
     return () => { alive = false; };
-  }, [pubId, filters.publisher]);
+  }, [pubId, filters.publisher, retryTick]);
 
   useEffect(() => {
     if (!authId || !filters.author) return;
     let alive = true;
     setAuthListBusy(true);
-    ensureAuthor(authId)
+    ensureAuthor(authId, retryTick > 0)
       .then(() => { if (alive) setErr(null); })
       .catch(() => { if (alive) setErr('Sin conexión: obras del autor incompletas'); })
       .finally(() => { if (alive) setAuthListBusy(false); });
     return () => { alive = false; };
-  }, [authId, filters.author]);
+  }, [authId, filters.author, retryTick]);
 
   const { data: pubItems } = useQuery(
     () => (pubId && filters.publisher ? repo.listPublisherEditions(pubId) : Promise.resolve([] as LinkItem[])),
     [pubId, filters.publisher],
     [] as LinkItem[],
-    ['publishers']
+    ['publishers'],
+    focused,
   );
   const { data: authItems } = useQuery(
     () => (authId && filters.author ? repo.listAuthorEditions(authId) : Promise.resolve([] as LinkItem[])),
     [authId, filters.author],
     [] as LinkItem[],
-    ['authors']
+    ['authors'],
+    focused,
   );
 
   useEffect(() => {
     if (params.format || params.genre || params.status) {
-      setFilters((f) => ({
-        ...f,
+      setQ('');
+      setRemote(null);
+      setErr(null);
+      setFilters({
+        ...DEFAULT_FILTERS,
         format: params.format ?? null,
         genre: params.genre ?? null,
         status: params.status ?? null,
-      }));
+      });
     }
   }, [params.format, params.genre, params.status]);
 
@@ -130,7 +143,7 @@ export default function Explorar() {
       ctrl.abort();
       setBusy(false);
     };
-  }, [q]);
+  }, [q, retryTick]);
 
   useEffect(() => {
     return () => {
@@ -217,27 +230,35 @@ export default function Explorar() {
     }
   };
 
+  const handleRetry = useCallback(() => {
+    setErr(null);
+    setRetryTick((n) => n + 1);
+    refetchAll();
+  }, [refetchAll]);
+
   const anyBusy = busy || pubBusy || authListBusy;
 
   return (
-    <View style={{ flex: 1 }}>
-      <SearchInput value={q} onChangeText={setQ} placeholder="Título, autor o editorial…" loading={anyBusy} />
-      <FilterBar
-        filters={filters}
-        onChange={setFilters}
-        source={all}
-        showState={false}
-        publishers={pubs.map((p) => p.name)}
-        authors={auths.map((a) => a.name).concat(authorHits.map((a) => a.name))}
-        onSearchAuthors={onSearchAuthors}
-        authorLoading={authorBusy}
-      />
-      {err && <ErrorBanner text={err} />}
-      {hasLocalOnlyFilter && (
-        <Text style={{ color: C.dim, marginHorizontal: 12, fontSize: 11 }}>
-          Formato, estado y demografía filtran solo tu colección.
-        </Text>
-      )}
+    <View style={s.screen}>
+      <View style={s.fixedTop}>
+        <SearchInput value={q} onChangeText={setQ} placeholder="Título, autor o editorial…" loading={anyBusy} />
+        <FilterBar
+          filters={filters}
+          onChange={setFilters}
+          source={all}
+          showState={false}
+          publishers={pubs.map((p) => p.name)}
+          authors={auths.map((a) => a.name).concat(authorHits.map((a) => a.name))}
+          onSearchAuthors={onSearchAuthors}
+          authorLoading={authorBusy}
+        />
+        {allError ? <ErrorBanner text="No se pudo leer tu colección local." onRetry={refetchAll} /> : null}
+        {err ? <ErrorBanner text={err} onRetry={handleRetry} /> : null}
+        {hasLocalOnlyFilter ? (
+          <Text style={s.localHint}>Formato, estado y demografía filtran solo tu colección.</Text>
+        ) : null}
+      </View>
+
       <FlashList
         data={rows}
         keyExtractor={(r) => r.k}
@@ -245,29 +266,94 @@ export default function Explorar() {
         renderItem={({ item: r }) => {
           if (r.kind === 'title') return <SectionTitle>{r.text}</SectionTitle>;
           if (r.kind === 'edition') return <EditionRow e={r.ed} />;
+          if (r.kind === 'remote') {
+            return (
+              <Pressable
+                onPress={() => pick(r)}
+                style={({ pressed }) => [s.remoteRow, pressed && s.rowPressed]}
+                accessibilityRole="button"
+                accessibilityLabel={r.item.name}
+              >
+                <Cover uri={r.item.cover_url} style={s.remoteCover} />
+                <Text style={s.remoteName} numberOfLines={2}>
+                  {r.item.name}
+                </Text>
+                <Ionicons name="chevron-forward" size={16} color={C.muted} />
+              </Pressable>
+            );
+          }
           return (
             <Pressable
               onPress={() => pick(r)}
-              style={{ backgroundColor: C.card, marginHorizontal: 12, marginVertical: 3, padding: 14, borderRadius: 10 }}
+              style={({ pressed }) => [s.linkRow, pressed && s.rowPressed]}
+              accessibilityRole="button"
+              accessibilityLabel={r.item.name}
             >
-              <Text style={{ color: C.text, fontWeight: '600' }}>{r.item.name}</Text>
+              <Ionicons
+                name={r.kind === 'publisher' ? 'business-outline' : 'person-outline'}
+                size={17}
+                color={C.accent}
+                style={{ marginRight: S.sm }}
+              />
+              <Text style={s.linkName} numberOfLines={1}>
+                {r.item.name}
+              </Text>
+              <Ionicons name="chevron-forward" size={16} color={C.muted} />
             </Pressable>
           );
         }}
         ListEmptyComponent={
-          <Empty
-            text={
-              anyBusy
-                ? 'Buscando…'
-                : q.length >= 2 || filters.publisher || filters.author
+          anyBusy || (allLoading && all.length === 0) ? (
+            <ActivityIndicator color={C.accent} style={s.loader} />
+          ) : (
+            <Empty
+              icon="search-outline"
+              text={
+                q.length >= 2 || filters.publisher || filters.author
                   ? 'Sin resultados'
                   : 'Busca por título, autor o editorial, o usa los filtros.'
-            }
-          />
+              }
+            />
+          )
         }
-        contentContainerStyle={{ paddingBottom: 24 }}
+        contentContainerStyle={s.listContent}
         keyboardShouldPersistTaps="handled"
       />
     </View>
   );
 }
+
+const s = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: C.bg },
+  fixedTop: { paddingBottom: S.xxs },
+  localHint: { ...T.micro, fontWeight: '400', color: C.dim, marginHorizontal: S.md, marginTop: S.xxs },
+  remoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.border,
+    marginHorizontal: S.md,
+    marginVertical: S.xxs,
+    padding: S.sm + 2,
+    borderRadius: R.lg,
+  },
+  remoteCover: { width: 42, height: 60 },
+  remoteName: { ...T.card, flex: 1, color: C.text, marginHorizontal: S.md },
+  linkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.border,
+    marginHorizontal: S.md,
+    marginVertical: S.xxs,
+    paddingVertical: S.md,
+    paddingHorizontal: S.md,
+    borderRadius: R.md,
+  },
+  linkName: { ...T.body, fontWeight: '600', flex: 1, color: C.text, marginRight: S.sm },
+  rowPressed: { borderColor: C.borderStrong, opacity: 0.9 },
+  loader: { marginTop: S.xxl },
+  listContent: { paddingBottom: S.xxl },
+});

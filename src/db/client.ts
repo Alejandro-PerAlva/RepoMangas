@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS releases (
   title TEXT NOT NULL,
   number INTEGER,
   date TEXT NOT NULL,
+  date_approx INTEGER NOT NULL DEFAULT 0,
   publisher TEXT NOT NULL,
   cover_url TEXT,
   UNIQUE (edition_id, title, date)
@@ -82,6 +83,7 @@ CREATE TABLE IF NOT EXISTS publisher_editions (
   publisher_id INTEGER NOT NULL,
   edition_id INTEGER NOT NULL,
   name TEXT NOT NULL,
+  cover_url TEXT,
   PRIMARY KEY (publisher_id, edition_id)
 );
 CREATE TABLE IF NOT EXISTS publishers (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
@@ -165,6 +167,12 @@ export function getDb(): Promise<SQLite.SQLiteDatabase> {
         await ensureColumn(db, 'editions', 'code', 'TEXT');
         await db.execAsync(`${LEGACY_RESET_SQL} PRAGMA user_version = 7;`);
         v = 7;
+      }
+      if (v < 8) {
+        await ensureColumn(db, 'releases', 'date_approx', 'INTEGER NOT NULL DEFAULT 0');
+        await ensureColumn(db, 'publisher_editions', 'cover_url', 'TEXT');
+        await db.execAsync('PRAGMA user_version = 8;');
+        v = 8;
       }
       await db.execAsync('CREATE INDEX IF NOT EXISTS idx_vol_ed_pack ON volumes(edition_id, is_pack, phase);');
       await db.execAsync('CREATE INDEX IF NOT EXISTS idx_ed_code ON editions(code);');

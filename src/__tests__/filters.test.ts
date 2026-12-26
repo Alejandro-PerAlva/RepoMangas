@@ -1,6 +1,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_FILTERS, applyFilters, hasGaps, isComplete, isOut, upToDate } from '../lib/filters.ts';
+import {
+  DEFAULT_FILTERS,
+  applyFilters,
+  formatOriginRegion,
+  hasActiveFilters,
+  hasGaps,
+  isComplete,
+  isOut,
+  upToDate,
+} from '../lib/filters.ts';
 import type { EditionSummary } from '../types.ts';
 
 function mkEdition(overrides: Partial<EditionSummary> = {}): EditionSummary {
@@ -81,5 +90,24 @@ describe('isOut', () => {
     assert.equal(isOut({ phase: 0, release_date: '2026-10-01', release_date_approx: 1 }, '2026-10-15'), true);
     assert.equal(isOut({ phase: 1, release_date: '2026-10-01', release_date_approx: 0 }, '2026-10-15'), false);
     assert.equal(isOut({ phase: 2, release_date: null, release_date_approx: 0 }, '2026-10-15'), false);
+  });
+});
+
+describe('hasActiveFilters & formatOriginRegion', () => {
+  it('detects active state or facet filters and ignores sort changes', () => {
+    assert.equal(hasActiveFilters(DEFAULT_FILTERS), false);
+    assert.equal(hasActiveFilters({ ...DEFAULT_FILTERS, sort: 'price' }), false);
+    assert.equal(hasActiveFilters({ ...DEFAULT_FILTERS, state: 'gaps' }), true);
+    assert.equal(hasActiveFilters({ ...DEFAULT_FILTERS, publisher: 'Norma' }), true);
+    assert.equal(hasActiveFilters({ ...DEFAULT_FILTERS, author: 'Kentaro Miura' }), true);
+    assert.equal(hasActiveFilters({ ...DEFAULT_FILTERS, format: 'Cartoné' }), true);
+  });
+
+  it('formats origin region with Japón fallback and capitalization', () => {
+    assert.equal(formatOriginRegion(null), 'Japón');
+    assert.equal(formatOriginRegion(undefined), 'Japón');
+    assert.equal(formatOriginRegion('japonés'), 'Japón');
+    assert.equal(formatOriginRegion('coreano'), 'Coreano');
+    assert.equal(formatOriginRegion('español'), 'Español');
   });
 });

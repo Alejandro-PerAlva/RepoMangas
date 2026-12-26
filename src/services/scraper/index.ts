@@ -3,10 +3,10 @@ import {
 } from './parser';
 import { codeFrom, codeToId, idToCode } from './ids';
 import * as repo from '../../db/repo';
-import type { LinkItem, ParsedEdition } from '../../types';
+import type { LinkItem } from '../../types';
 
 const DEFAULT_TIMEOUT_MS = 15_000;
-const USER_AGENT = 'RepoMangas/2.1 (Android)';
+const USER_AGENT = 'RepoMangas/2.2 (Android)';
 
 async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Response> {
   const ctrl = new AbortController();
@@ -198,5 +198,3 @@ export async function syncActiveEditions(onProgress?: (done: number, total: numb
   });
   return { updated, failed };
 }
-
-export type { ParsedEdition };

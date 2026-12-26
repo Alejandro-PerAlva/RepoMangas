@@ -57,10 +57,6 @@ export function parseSpanishDateInfo(s: string): ParsedDateInfo | null {
   return { iso: `${m[3]}-${pad(mo)}-${pad(m[1] ? parseInt(m[1], 10) : 1)}`, approx };
 }
 
-export function parseSpanishDate(s: string): string | null {
-  return parseSpanishDateInfo(s)?.iso ?? null;
-}
-
 function parseStatus(s: string): PubStatus {
   const t = s.toLowerCase();
   if (t.includes('cancel')) return 'Cancelada';
@@ -263,8 +259,11 @@ export function parseCalendar(html: string): ParsedRelease[] {
     const pubCode = codeFrom(pubA?.attribs.href);
     const dateEl = all((e) => e.name === 'time' && !!e.attribs.datetime, [section])[0];
     const rawDate = dateEl?.attribs.datetime.trim() ?? '';
-    // Algunas editoriales solo publican mes ("2026-12"): se normaliza al día 1.
-    const date = /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(0, 10) : /^\d{4}-\d{2}$/.test(rawDate) ? `${rawDate}-01` : null;
+    // Algunas editoriales solo publican mes ("2026-12"): se normaliza al día 1 con date_approx = 1.
+    const isExact = /^\d{4}-\d{2}-\d{2}/.test(rawDate);
+    const isMonthOnly = !isExact && /^\d{4}-\d{2}$/.test(rawDate);
+    const date = isExact ? rawDate.slice(0, 10) : isMonthOnly ? `${rawDate}-01` : null;
+    const date_approx = isMonthOnly ? 1 : 0;
     if (!date) continue;
     for (const li of all((e) => e.name === 'li' && hasClass(e, 'tarjeta-numero'), [section])) {
       const a = all((e) => e.name === 'a' && (e.attribs.href ?? '').startsWith('/coleccion/'), [li])[0];
@@ -280,6 +279,7 @@ export function parseCalendar(html: string): ParsedRelease[] {
         title,
         number: Number.isFinite(bn) ? bn : volumeNumber(title),
         date,
+        date_approx,
         publisher,
         publisher_id: pubCode ? codeToId(pubCode) : null,
         cover_url: coverOf(img),

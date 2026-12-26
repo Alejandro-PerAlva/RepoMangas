@@ -14,11 +14,23 @@ export default function RootLayout() {
   const padded = { backgroundColor: C.bg, paddingBottom: insets.bottom };
 
   useEffect(() => {
-    getDb()
-      .then(() => purgeUnusedEditions())
-      .then(() => resolveLegacyEditions())
-      .then(() => syncNovedades())
-      .catch(() => {});
+    let alive = true;
+    (async () => {
+      try {
+        await getDb();
+      } catch {
+        return;
+      }
+      if (!alive) return;
+      await purgeUnusedEditions().catch(() => {});
+      if (!alive) return;
+      await resolveLegacyEditions().catch(() => {});
+      if (!alive) return;
+      await syncNovedades().catch(() => {});
+    })();
+    return () => {
+      alive = false;
+    };
   }, []);
 
   return (

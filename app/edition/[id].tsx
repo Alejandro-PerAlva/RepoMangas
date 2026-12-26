@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useQuery } from '../../src/db/useQuery';
@@ -7,53 +7,93 @@ import * as repo from '../../src/db/repo';
 import { ensureEdition, ensureAuthor, scrapeEdition } from '../../src/services/scraper';
 import { VolumeTile } from '../../src/components/VolumeTile';
 import { VolumeSheet } from '../../src/components/VolumeSheet';
-import { Btn, Chip, Cover, Empty, ProgressBar, SectionTitle, StatusPill } from '../../src/components/ui';
-import { C } from '../../src/theme';
-import { isComplete, isOut, progress } from '../../src/lib/filters';
+import {
+  ActionSheet,
+  Btn,
+  Chip,
+  Cover,
+  Empty,
+  ErrorBanner,
+  ProgressBar,
+  SectionTitle,
+  StatusPill,
+  type SheetAction,
+} from '../../src/components/ui';
+import { C, S, T } from '../../src/theme';
+import { formatOriginRegion, isComplete, isOut, progress } from '../../src/lib/filters';
+import { useToday } from '../../src/lib/useToday';
 import { thump, tap } from '../../src/lib/actions';
 import type { LinkItem, Volume } from '../../src/types';
 
 export default function EditionScreen() {
   const id = Number(useLocalSearchParams<{ id: string }>().id);
   const validId = Number.isInteger(id) && id > 0;
+  const today = useToday();
 
-  const [sel, setSel] = useState<Volume | null>(null);
+  const [selectedVolId, setSelectedVolId] = useState<number | null>(null);
   const [loading, setLoading] = useState(validId);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(validId ? null : 'ID de serie no válido.');
   const [menu, setMenu] = useState(false);
   const [fullSyn, setFullSyn] = useState(false);
   const [synTruncated, setSynTruncated] = useState(false);
 
-  const { data: ed } = useQuery(() => (validId ? repo.getEdition(id) : Promise.resolve(null)), [id, validId], null, ['editions', 'volumes']);
-  const { data: meta } = useQuery(() => (validId ? repo.getEditionMeta(id) : Promise.resolve(null)), [id, validId], null, ['editions']);
-  const { data: allVols } = useQuery(() => (validId ? repo.listVolumes(id) : Promise.resolve([] as Volume[])), [id, validId], [] as Volume[], ['volumes']);
+  const { data: ed, loading: edLoading, error: edError, refetch: refetchEd } = useQuery(
+    () => (validId ? repo.getEdition(id) : Promise.resolve(null)),
+    [id, validId],
+    null,
+    ['editions', 'volumes'],
+  );
+  const { data: meta } = useQuery(
+    () => (validId ? repo.getEditionMeta(id) : Promise.resolve(null)),
+    [id, validId],
+    null,
+    ['editions'],
+  );
+  const { data: allVols, error: volsError, refetch: refetchVols } = useQuery(
+    () => (validId ? repo.listVolumes(id) : Promise.resolve([] as Volume[])),
+    [id, validId],
+    [] as Volume[],
+    ['volumes'],
+  );
 
   const regular = useMemo(() => allVols.filter((v) => !v.is_pack), [allVols]);
   const edited = useMemo(() => regular.filter((v) => v.phase === 0), [regular]);
   const preparing = useMemo(() => regular.filter((v) => v.phase === 1), [regular]);
   const unreleased = useMemo(() => regular.filter((v) => v.phase === 2), [regular]);
 
+  const selectedVol = useMemo(
+    () => (selectedVolId != null ? allVols.find((v) => v.id === selectedVolId) ?? null : null),
+    [allVols, selectedVolId],
+  );
+
   const dead = useRef(false);
-  const { data: authors } = useQuery(() => (validId ? repo.getEditionAuthors(id) : Promise.resolve([])), [id, validId], [], ['authors', 'editions']);
+  const { data: authors } = useQuery(
+    () => (validId ? repo.getEditionAuthors(id) : Promise.resolve([])),
+    [id, validId],
+    [],
+    ['authors', 'editions'],
+  );
   const firstAuthor = authors[0]?.id;
   const { data: more } = useQuery(
     async () => (firstAuthor ? (await repo.listAuthorEditions(firstAuthor)).filter((m) => m.id !== id) : []),
     [firstAuthor, id],
     [] as LinkItem[],
-    ['authors']
+    ['authors'],
   );
   const workId = meta?.work_id ?? ed?.work_id ?? null;
   const { data: siblings } = useQuery(
     () => (workId && validId ? repo.listSiblingEditions(workId, id) : Promise.resolve([] as LinkItem[])),
     [workId, id, validId],
     [] as LinkItem[],
-    ['editions']
+    ['editions'],
   );
 
   const load = useCallback(
     async (force = false) => {
       if (!validId) return;
-      setLoading(true);
+      if (force) setRefreshing(true);
+      else setLoading(true);
       setError(null);
       try {
         await ensureEdition(id, force);
@@ -68,15 +108,21 @@ export default function EditionScreen() {
         }
       } catch {
         if (!dead.current) setError('No se pudo cargar. Comprueba tu conexión.');
+      } finally {
+        if (!dead.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-      if (!dead.current) setLoading(false);
     },
-    [id, validId]
+    [id, validId],
   );
 
   useEffect(() => {
     if (!validId) return;
     dead.current = false;
+    setFullSyn(false);
+    setSynTruncated(false);
     repo.retainEditionScreen(id);
     load();
     return () => {
@@ -92,14 +138,17 @@ export default function EditionScreen() {
 
   const onPress = useCallback((v: Volume) => {
     tap();
-    setSel(v);
+    setSelectedVolId(v.id);
   }, []);
 
-  const onLong = useCallback((v: Volume) => {
-    if (!isOut(v, repo.todayISO())) return;
-    thump();
-    repo.setVolumeFlag(v.id, 'owned', !v.owned).catch((e) => Alert.alert('Error', String(e?.message ?? e)));
-  }, []);
+  const onLong = useCallback(
+    (v: Volume) => {
+      if (!isOut(v, today)) return;
+      thump();
+      repo.setVolumeFlag(v.id, 'owned', !v.owned).catch((e) => Alert.alert('Error', String(e?.message ?? e)));
+    },
+    [today],
+  );
 
   type Row = { k: string; t: 'title' | 'grid'; text?: string; items?: Volume[] };
   const rows = useMemo<Row[]>(() => {
@@ -115,61 +164,100 @@ export default function EditionScreen() {
     return out;
   }, [edited, preparing, unreleased]);
 
-  const bulk = (a: repo.BulkAction) => {
-    tap();
-    setMenu(false);
-    repo.bulkAction(id, a).catch((e) => Alert.alert('Error', String(e?.message ?? e)));
-  };
+  const bulk = useCallback(
+    (a: repo.BulkAction) => {
+      tap();
+      repo.bulkAction(id, a).catch((e) => Alert.alert('Error', String(e?.message ?? e)));
+    },
+    [id],
+  );
+
+  const sheetActions = useMemo<SheetAction[]>(
+    () => [
+      {
+        label: 'Actualizar ficha',
+        icon: 'refresh',
+        onPress: () => {
+          tap();
+          load(true);
+        },
+      },
+      {
+        label: 'Marcar como tenidos los ya publicados',
+        icon: 'library',
+        onPress: () => bulk('ownAll'),
+      },
+      {
+        label: 'Marcar leídos todos los que tengo',
+        icon: 'checkmark-done',
+        onPress: () => bulk('readOwned'),
+      },
+      {
+        label: 'Borrar mi progreso de esta serie',
+        icon: 'trash',
+        danger: true,
+        onPress: () =>
+          Alert.alert('¿Borrar progreso?', `${ed?.name ?? 'Esta serie'}\nSe quitarán los tomos marcados y saldrá de Deseos.`, [
+            { text: 'Cancelar', style: 'cancel' },
+            { text: 'Borrar', style: 'destructive', onPress: () => bulk('clear') },
+          ]),
+      },
+    ],
+    [bulk, ed?.name, load],
+  );
 
   if (!validId) {
     return (
-      <View style={{ flex: 1 }}>
+      <View style={s.screen}>
         <Stack.Screen options={{ title: 'Serie' }} />
-        <Empty text="Enlace de serie no válido." />
+        <Empty icon="alert-circle-outline" text="Enlace de serie no válido." />
       </View>
     );
   }
 
+  const dbError = edError || volsError;
+  const retryDb = () => {
+    refetchEd();
+    refetchVols();
+  };
+
   const header = ed ? (
-    <View style={{ padding: 12 }}>
-      <View style={{ flexDirection: 'row' }}>
-        <Cover uri={ed.cover_url} style={{ width: 90, height: 130 }} />
-        <View style={{ flex: 1, marginLeft: 12 }}>
-          <Text style={{ color: C.text, fontSize: 18, fontWeight: '800' }}>{ed.name}</Text>
-          <Text style={{ color: C.dim, marginTop: 4 }}>
+    <View style={s.header}>
+      {dbError ? <ErrorBanner text="No se pudieron leer algunos datos locales." onRetry={retryDb} /> : null}
+      <View style={s.topRow}>
+        <Cover uri={ed.cover_url} style={s.cover} />
+        <View style={s.topInfo}>
+          <Text style={s.name}>{ed.name}</Text>
+          <Text style={s.counts}>
             {ed.owned_count}/{ed.vol_count} tomos · {ed.read_count} leídos
           </Text>
-          <View style={{ marginTop: 8 }}>
+          <View style={s.progressWrap}>
             <ProgressBar value={progress(ed)} />
           </View>
           {meta?.original_title ? (
-            <Text style={{ color: C.dim, fontSize: 12, marginTop: 6 }} numberOfLines={2}>
+            <Text style={s.origTitle} numberOfLines={2}>
               {meta.original_title}
             </Text>
           ) : null}
         </View>
       </View>
 
-      <View style={{ flexDirection: 'row', marginTop: 12 }}>
+      <View style={s.statusRow}>
         <StatusPill region="España" status={ed.status} count={ed.total_es} />
-        <StatusPill
-          region={ed.origin_lang && ed.origin_lang !== 'japonés' ? ed.origin_lang : 'Japón'}
-          status={ed.status_jp}
-          count={ed.total_jp}
-        />
+        <StatusPill region={formatOriginRegion(ed.origin_lang)} status={ed.status_jp} count={ed.total_jp} />
       </View>
 
       {preparing.length + unreleased.length > 0 ? (
-        <Text style={{ color: C.dim, fontSize: 12, marginTop: 6 }}>
+        <Text style={s.phaseSummary}>
           {edited.length} editados
           {preparing.length ? ` · ${preparing.length} en preparación` : ''}
           {unreleased.length ? ` · ${unreleased.length} sin editar` : ''}
         </Text>
       ) : ed.total_jp && ed.total_es && ed.total_jp === ed.total_es ? (
-        <Text style={{ color: C.dim, fontSize: 12, marginTop: 6 }}>Edición al día con el original.</Text>
+        <Text style={s.phaseSummary}>Edición al día con el original.</Text>
       ) : null}
 
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 12, rowGap: 6 }}>
+      <View style={s.metaChips}>
         {authors.map((a) => (
           <Chip key={a.id} icon="person" label={a.name} onPress={() => router.push(`/author/${a.id}`)} />
         ))}
@@ -193,7 +281,7 @@ export default function EditionScreen() {
         {meta?.reading_dir ? <Chip icon="arrow-forward" label={`Lectura ${meta.reading_dir.toLowerCase()}`} /> : null}
       </View>
 
-      <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+      <View style={s.btnRow}>
         {isComplete(ed) ? null : (
           <Btn
             label={ed.followed ? 'En deseos ✓' : 'Deseo'}
@@ -203,48 +291,42 @@ export default function EditionScreen() {
               tap();
               repo.setFollowed(id, !ed.followed).catch(() => {});
             }}
-            style={{ flex: 1 }}
+            style={s.flex}
           />
         )}
-        <Btn label="Acciones" icon="flash" onPress={() => setMenu((m) => !m)} style={{ flex: 1 }} />
+        <Btn label="Acciones" icon="flash" onPress={() => setMenu(true)} style={s.flex} />
       </View>
 
-      {menu && (
-        <View style={{ backgroundColor: C.card, borderRadius: 10, padding: 8, marginTop: 8, gap: 6 }}>
-          <Btn label="Marcar como tenidos los ya publicados" icon="library" onPress={() => bulk('ownAll')} />
-          <Btn label="Marcar leídos todos los que tengo" icon="checkmark-done" onPress={() => bulk('readOwned')} />
-          <Btn
-            label="Borrar mi progreso de esta serie"
-            icon="trash"
-            kind="danger"
-            onPress={() =>
-              Alert.alert('¿Borrar progreso?', `${ed.name}\nSe quitarán los tomos marcados y saldrá de Deseos.`, [
-                { text: 'Cancelar', style: 'cancel' },
-                { text: 'Borrar', style: 'destructive', onPress: () => bulk('clear') },
-              ])
-            }
-          />
-        </View>
-      )}
-
       {meta?.synopsis ? (
-        <Pressable onPress={() => synTruncated && setFullSyn((v) => !v)}>
+        <View style={s.synWrap}>
+          {/* Medición real sin numberOfLines para saber si supera 4 líneas sin falsos positivos */}
           <Text
-            style={{ color: C.dim, marginTop: 12, lineHeight: 20 }}
-            numberOfLines={fullSyn ? undefined : 4}
+            style={[s.synopsis, s.synMeasure]}
+            pointerEvents="none"
+            accessible={false}
             onTextLayout={(e) => {
-              if (!fullSyn && e.nativeEvent.lines.length >= 4) setSynTruncated(true);
+              const over = e.nativeEvent.lines.length > 4;
+              setSynTruncated((prev) => (prev === over ? prev : over));
             }}
           >
             {meta.synopsis}
           </Text>
-          {synTruncated ? (
-            <Text style={{ color: C.accent, fontSize: 12, marginTop: 2 }}>{fullSyn ? 'Ver menos' : 'Ver más'}</Text>
-          ) : null}
-        </Pressable>
+          <Pressable
+            onPress={() => synTruncated && setFullSyn((v) => !v)}
+            disabled={!synTruncated}
+            accessibilityRole={synTruncated ? 'button' : 'text'}
+          >
+            <Text style={s.synopsis} numberOfLines={fullSyn ? undefined : 4}>
+              {meta.synopsis}
+            </Text>
+            {synTruncated ? (
+              <Text style={s.synToggle}>{fullSyn ? 'Ver menos' : 'Ver más'}</Text>
+            ) : null}
+          </Pressable>
+        </View>
       ) : null}
 
-      <Text style={{ color: C.dim, fontSize: 11, marginTop: 10 }}>
+      <Text style={s.gestureHint}>
         Toca para detalles · mantén pulsado para alternar «Tengo» (solo tomos ya publicados)
       </Text>
     </View>
@@ -255,11 +337,15 @@ export default function EditionScreen() {
       {siblings.length > 0 && (
         <View>
           <SectionTitle>Otras ediciones de esta obra</SectionTitle>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.carousel}>
             {siblings.map((m) => (
-              <Pressable key={m.id} onPress={() => router.push(`/edition/${m.id}`)} style={{ width: 96, marginRight: 10 }}>
-                <Cover uri={m.cover_url} style={{ width: 96, height: 138 }} />
-                <Text style={{ color: C.text, fontSize: 11, marginTop: 4 }} numberOfLines={2}>
+              <Pressable
+                key={m.id}
+                onPress={() => router.push(`/edition/${m.id}`)}
+                style={({ pressed }) => [s.relCard, pressed && { opacity: 0.8 }]}
+              >
+                <Cover uri={m.cover_url} style={s.relCover} />
+                <Text style={s.relName} numberOfLines={2}>
                   {m.name}
                 </Text>
               </Pressable>
@@ -270,11 +356,15 @@ export default function EditionScreen() {
       {more.length > 0 && (
         <View>
           <SectionTitle>Más obras de este autor</SectionTitle>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.carousel}>
             {more.map((m) => (
-              <Pressable key={m.id} onPress={() => router.push(`/edition/${m.id}`)} style={{ width: 96, marginRight: 10 }}>
-                <Cover uri={m.cover_url} style={{ width: 96, height: 138 }} />
-                <Text style={{ color: C.text, fontSize: 11, marginTop: 4 }} numberOfLines={2}>
+              <Pressable
+                key={m.id}
+                onPress={() => router.push(`/edition/${m.id}`)}
+                style={({ pressed }) => [s.relCard, pressed && { opacity: 0.8 }]}
+              >
+                <Cover uri={m.cover_url} style={s.relCover} />
+                <Text style={s.relName} numberOfLines={2}>
                   {m.name}
                 </Text>
               </Pressable>
@@ -282,12 +372,13 @@ export default function EditionScreen() {
           </ScrollView>
         </View>
       )}
-      <View style={{ height: 30 }} />
     </View>
   );
 
+  const initialBusy = (loading || edLoading) && !ed;
+
   return (
-    <View style={{ flex: 1 }}>
+    <View style={s.screen}>
       <Stack.Screen options={{ title: ed?.work_title ?? 'Serie' }} />
       <FlashList
         data={rows}
@@ -297,10 +388,10 @@ export default function EditionScreen() {
           r.t === 'title' ? (
             <SectionTitle>{r.text}</SectionTitle>
           ) : (
-            <View style={{ flexDirection: 'row' }}>
+            <View style={s.gridRow}>
               {[0, 1, 2].map((i) => {
                 const v = r.items?.[i];
-                return <View key={i} style={{ flex: 1 }}>{v ? <VolumeTile v={v} onPress={onPress} onLongPress={onLong} /> : null}</View>;
+                return <View key={i} style={s.flex}>{v ? <VolumeTile v={v} onPress={onPress} onLongPress={onLong} /> : null}</View>;
               })}
             </View>
           )
@@ -308,18 +399,57 @@ export default function EditionScreen() {
         ListHeaderComponent={header}
         ListFooterComponent={footer}
         ListEmptyComponent={
-          <View style={{ alignItems: 'center', padding: 30 }}>
-            <Text style={{ color: error ? C.red : C.dim, textAlign: 'center', marginBottom: 12 }}>
-              {loading ? 'Cargando ficha…' : error ?? 'Esta edición no tiene tomos publicados todavía.'}
-            </Text>
-            {error && !loading ? <Btn label="Reintentar" icon="refresh" onPress={() => load(true)} /> : null}
-          </View>
+          initialBusy ? (
+            <View style={s.emptyState}>
+              <ActivityIndicator color={C.accent} />
+              <Text style={s.emptyLoading}>Cargando ficha…</Text>
+            </View>
+          ) : error ? (
+            <View style={s.emptyState}>
+              <Text style={s.emptyError}>{error}</Text>
+              <Btn label="Reintentar" icon="refresh" kind="primary" onPress={() => load(true)} />
+            </View>
+          ) : (
+            <Empty icon="book-outline" text="Esta edición no tiene tomos publicados todavía." />
+          )
         }
-        refreshing={loading}
+        refreshing={refreshing}
         onRefresh={() => load(true)}
-        contentContainerStyle={{ paddingHorizontal: 7 }}
+        contentContainerStyle={s.listContent}
       />
-      <VolumeSheet volume={sel ? allVols.find((v) => v.id === sel.id) ?? sel : null} onClose={() => setSel(null)} />
+      <VolumeSheet volume={selectedVol} onClose={() => setSelectedVolId(null)} />
+      <ActionSheet visible={menu} title="Acciones de la serie" actions={sheetActions} onClose={() => setMenu(false)} />
     </View>
   );
 }
+
+const s = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: C.bg },
+  listContent: { paddingBottom: S.xxl + S.sm },
+  header: { padding: S.md },
+  topRow: { flexDirection: 'row' },
+  cover: { width: 90, height: 130 },
+  topInfo: { flex: 1, marginLeft: S.md },
+  name: { ...T.title, color: C.text },
+  counts: { ...T.body, color: C.dim, marginTop: S.xxs },
+  progressWrap: { marginTop: S.sm },
+  origTitle: { ...T.caption, color: C.dim, marginTop: S.xs },
+  statusRow: { flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginTop: S.md },
+  phaseSummary: { ...T.caption, color: C.dim, marginTop: S.xs },
+  metaChips: { flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginTop: S.md },
+  btnRow: { flexDirection: 'row', gap: S.sm, marginTop: S.md },
+  flex: { flex: 1 },
+  synWrap: { marginTop: S.md, position: 'relative' },
+  synMeasure: { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 },
+  synopsis: { ...T.body, color: C.dim },
+  synToggle: { ...T.caption, color: C.accent, fontWeight: '700', marginTop: S.xxs },
+  gestureHint: { ...T.micro, fontWeight: '400', color: C.muted, marginTop: S.sm },
+  gridRow: { flexDirection: 'row', paddingHorizontal: S.md - (S.xxs + 1) },
+  carousel: { paddingHorizontal: S.md, gap: S.sm + 2 },
+  relCard: { width: 96 },
+  relCover: { width: 96, height: 138 },
+  relName: { ...T.micro, color: C.text, marginTop: S.xxs },
+  emptyState: { alignItems: 'center', padding: S.xxl },
+  emptyLoading: { ...T.body, color: C.dim, marginTop: S.sm },
+  emptyError: { ...T.body, color: C.red, textAlign: 'center', marginBottom: S.md },
+});

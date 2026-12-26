@@ -98,11 +98,15 @@ describe('parseCalendar (HTML real)', () => {
     const first = rel.find((r) => r.edition_code === 'vtne9')!;
     assert.equal(first.publisher, 'RBA');
     assert.equal(first.date, '2026-12-01');
+    assert.equal(first.date_approx, 0, 'fecha exacta tiene date_approx = 0');
     assert.equal(first.number, 8);
     assert.equal(first.publisher_id, codeToId('9xn4a'));
     assert.match(first.cover_url!, /^https:\/\//);
     assert.ok(rel.every((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.date) && r.edition_id > 0));
-    assert.ok(rel.some((r) => r.edition_code === 'mcf4p' && r.date === '2026-12-01'), 'fecha solo de mes -> día 1');
+    const approx = rel.find((r) => r.edition_code === 'mcf4p')!;
+    assert.ok(approx, 'fecha solo de mes existe');
+    assert.equal(approx.date, '2026-12-01');
+    assert.equal(approx.date_approx, 1, 'fecha solo mes YYYY-MM marca date_approx = 1');
   });
 });
 

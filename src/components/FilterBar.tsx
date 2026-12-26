@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { Chip, PickerModal, type Opt } from './ui';
 import { DEFAULT_FILTERS, SORT_LABELS, STATE_LABELS, distinct, type CollState, type Filters, type SortKey } from '../lib/filters';
+import { S } from '../theme';
 import type { EditionSummary } from '../types';
 
 type Dim = 'publisher' | 'author' | 'genre' | 'format' | 'status' | 'sort';
@@ -12,7 +13,6 @@ const DIMS: [Dim, string][] = [
   ['status', 'Estado'],
   ['genre', 'Demografía'],
 ];
-const rowStyle = { paddingHorizontal: 12, paddingVertical: 4, alignItems: 'center' as const };
 
 export function FilterBar({
   filters,
@@ -47,7 +47,7 @@ export function FilterBar({
 
   return (
     <View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={rowStyle}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.row}>
         {DIMS.map(([d, label]) => (
           <Chip
             key={d}
@@ -59,7 +59,7 @@ export function FilterBar({
         ))}
         {active > 0 && <Chip label="Limpiar" icon="close" onPress={clearAll} />}
       </ScrollView>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={rowStyle}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.row}>
         <Chip label={`Orden: ${SORT_LABELS[filters.sort]}`} icon="swap-vertical" onPress={() => setDim('sort')} />
         {showState &&
           (Object.keys(STATE_LABELS) as CollState[]).map((k) => (
@@ -83,3 +83,12 @@ export function FilterBar({
     </View>
   );
 }
+
+const s = StyleSheet.create({
+  row: {
+    paddingHorizontal: S.md,
+    paddingVertical: S.xxs,
+    alignItems: 'center',
+    gap: S.sm,
+  },
+});

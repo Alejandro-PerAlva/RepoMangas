@@ -1,43 +1,48 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, RefreshControl, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '../../src/db/useQuery';
 import * as repo from '../../src/db/repo';
 import { syncMonth } from '../../src/services/scraper';
 import { markRelease, tap } from '../../src/lib/actions';
 import { Chip, Cover, Empty, ErrorBanner, PickerModal } from '../../src/components/ui';
-import { C } from '../../src/theme';
+import { C, R, S, T } from '../../src/theme';
 import { fmtDate } from '../../src/lib/filters';
+import { useToday } from '../../src/lib/useToday';
 import type { ReleaseItem } from '../../src/types';
 
 type Row = { k: string; header?: string; r?: ReleaseItem };
 type When = 'all' | 'shop' | 'soon';
+type ReleaseStatus = 'shop' | 'approx' | 'soon';
+
 const MONTH_NAMES = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
   'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
 ];
-const key = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}`;
-const label = (k: string) => `${MONTH_NAMES[parseInt(k.slice(5), 10) - 1]} ${k.slice(0, 4)}`;
+const ymKey = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}`;
+const ymLabel = (k: string) => `${MONTH_NAMES[parseInt(k.slice(5), 10) - 1]} ${k.slice(0, 4)}`;
 
 export default function Novedades() {
+  const focused = useIsFocused();
+  const today = useToday();
+  const currentYm = today.slice(0, 7);
+
   const [tab, setTab] = useState<'mine' | 'all'>('mine');
   const [when, setWhen] = useState<When>('all');
   const [refreshing, setRefreshing] = useState(false);
-  const today = repo.todayISO();
-  const currentYm = today.slice(0, 7);
   const [ym, setYm] = useState(currentYm);
   const [pub, setPub] = useState<string | null>(null);
   const [pickMonth, setPickMonth] = useState(false);
   const [pickPub, setPickPub] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState(false);
   const [marking, setMarking] = useState<Set<number>>(() => new Set());
 
   const shift = (d: number) => {
     const t = new Date(+ym.slice(0, 4), +ym.slice(5) - 1 + d, 1);
-    setYm(key(t.getFullYear(), t.getMonth() + 1));
+    setYm(ymKey(t.getFullYear(), t.getMonth() + 1));
     setPub(null);
   };
 
@@ -45,35 +50,53 @@ export default function Novedades() {
     const [y, m] = currentYm.split('-').map(Number);
     return Array.from({ length: 49 }, (_, i) => {
       const t = new Date(y, m - 1 + 12 - i, 1);
-      const k = key(t.getFullYear(), t.getMonth() + 1);
-      return { key: k, label: label(k) };
+      const k = ymKey(t.getFullYear(), t.getMonth() + 1);
+      return { key: k, label: ymLabel(k) };
     });
   }, [currentYm]);
 
   const load = useCallback(
     async (force = false) => {
-      setLoading(true);
-      setError(false);
+      setSyncing(true);
+      setSyncError(false);
       try {
         await syncMonth(+ym.slice(0, 4), +ym.slice(5), force);
       } catch {
-        setError(true);
+        setSyncError(true);
       }
-      setLoading(false);
+      setSyncing(false);
     },
-    [ym]
+    [ym],
   );
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const { data: rel } = useQuery(repo.listReleases, [], [], ['releases', 'volumes', 'editions']);
+  const { data: rel, loading: qLoading, error: qError, refetch } = useQuery(
+    () => repo.listReleases(ym),
+    [ym],
+    [] as ReleaseItem[],
+    ['releases', 'volumes', 'editions'],
+    focused,
+  );
+
+  const releaseStatus = useCallback(
+    (r: ReleaseItem): ReleaseStatus => {
+      if (r.date_approx === 1) {
+        const relYm = r.date.slice(0, 7);
+        if (relYm < currentYm || r.volume_out === 1) return 'shop';
+        return 'approx';
+      }
+      return r.date <= today ? 'shop' : 'soon';
+    },
+    [currentYm, today],
+  );
 
   const rows = useMemo<Row[]>(() => {
-    let l = rel.filter((r) => r.date.startsWith(ym) && (tab === 'all' ? true : r.mine === 1) && (!pub || r.publisher === pub));
-    if (when === 'shop') l = l.filter((r) => r.date <= today);
-    if (when === 'soon') l = l.filter((r) => r.date > today);
+    let l = rel.filter((r) => (tab === 'all' ? true : r.mine === 1) && (!pub || r.publisher === pub));
+    if (when === 'shop') l = l.filter((r) => releaseStatus(r) === 'shop');
+    if (when === 'soon') l = l.filter((r) => releaseStatus(r) !== 'shop');
     const out: Row[] = [];
     if (tab === 'all') {
       const by = new Map<string, ReleaseItem[]>();
@@ -92,24 +115,26 @@ export default function Novedades() {
           items.sort((a, b) => a.date.localeCompare(b.date)).forEach((r) => out.push({ k: 'r' + r.id, r }));
         });
     } else {
-      let last = '';
+      let lastKey = '';
       l.forEach((r) => {
-        if (r.date !== last) {
-          out.push({ k: 'd' + r.date, header: fmtDate(r.date) });
-          last = r.date;
+        const gKey = r.date_approx === 1 ? `${r.date.slice(0, 7)}-approx` : r.date;
+        if (gKey !== lastKey) {
+          const header = r.date_approx === 1 ? `${fmtDate(r.date, 1)} · Fecha estimada` : fmtDate(r.date);
+          out.push({ k: 'd' + gKey, header });
+          lastKey = gKey;
         }
         out.push({ k: 'r' + r.id, r });
       });
     }
     return out;
-  }, [rel, tab, when, today, ym, pub]);
+  }, [rel, tab, when, pub, releaseStatus]);
 
   const pubOpts = useMemo(
     () =>
-      [...new Set(rel.filter((r) => r.date.startsWith(ym)).map((r) => r.publisher))]
+      [...new Set(rel.map((r) => r.publisher))]
         .sort((a, b) => a.localeCompare(b, 'es'))
         .map((p) => ({ key: p, label: p })),
-    [rel, ym]
+    [rel],
   );
 
   const refresh = useCallback(async () => {
@@ -123,9 +148,10 @@ export default function Novedades() {
     tap();
     setMarking((prev) => new Set(prev).add(r.id));
     try {
-      await markRelease(r);
-    } catch (e) {
-      Alert.alert('Error', e instanceof Error ? e.message : String(e));
+      const res = await markRelease(r);
+      if (!res.ok) {
+        Alert.alert(res.reason === 'not_out' ? 'Aún no disponible' : 'Error', res.message);
+      }
     } finally {
       setMarking((prev) => {
         const next = new Set(prev);
@@ -135,37 +161,58 @@ export default function Novedades() {
     }
   };
 
+  const initialBusy = (syncing || qLoading) && rows.length === 0;
+
   return (
-    <View style={{ flex: 1 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 8 }}>
-        <Pressable onPress={() => shift(-1)} hitSlop={10} style={{ padding: 8 }} accessibilityRole="button" accessibilityLabel="Mes anterior">
-          <Ionicons name="chevron-back" size={24} color={C.text} />
-        </Pressable>
-        <Pressable
-          onPress={() => setPickMonth(true)}
-          style={{ flexDirection: 'row', alignItems: 'center' }}
-          accessibilityRole="button"
-          accessibilityLabel={`Seleccionar mes, actual ${label(ym)}`}
-        >
-          <Text style={{ color: C.text, fontSize: 18, fontWeight: '800' }}>{label(ym)}</Text>
-          <Ionicons name="caret-down" size={14} color={C.dim} style={{ marginLeft: 6 }} />
-          {loading && <ActivityIndicator color={C.accent} style={{ marginLeft: 8 }} />}
-        </Pressable>
-        <Pressable onPress={() => shift(1)} hitSlop={10} style={{ padding: 8 }} accessibilityRole="button" accessibilityLabel="Mes siguiente">
-          <Ionicons name="chevron-forward" size={24} color={C.text} />
-        </Pressable>
+    <View style={s.screen}>
+      <View style={s.fixedTop}>
+        <View style={s.monthBar}>
+          <Pressable
+            onPress={() => shift(-1)}
+            hitSlop={10}
+            style={({ pressed }) => [s.navBtn, pressed && { opacity: 0.7 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Mes anterior"
+          >
+            <Ionicons name="chevron-back" size={22} color={C.text} />
+          </Pressable>
+          <Pressable
+            onPress={() => setPickMonth(true)}
+            style={({ pressed }) => [s.monthPick, pressed && { opacity: 0.78 }]}
+            accessibilityRole="button"
+            accessibilityLabel={`Seleccionar mes, actual ${ymLabel(ym)}`}
+          >
+            <Text style={s.monthText}>{ymLabel(ym)}</Text>
+            <Ionicons name="caret-down" size={14} color={C.dim} style={{ marginLeft: S.xs }} />
+            {syncing ? <ActivityIndicator size="small" color={C.accent} style={{ marginLeft: S.sm }} /> : null}
+          </Pressable>
+          <Pressable
+            onPress={() => shift(1)}
+            hitSlop={10}
+            style={({ pressed }) => [s.navBtn, pressed && { opacity: 0.7 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Mes siguiente"
+          >
+            <Ionicons name="chevron-forward" size={22} color={C.text} />
+          </Pressable>
+        </View>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
+          <Chip label="De mis series" active={tab === 'mine'} onPress={() => setTab('mine')} />
+          <Chip label="Todas las novedades" active={tab === 'all'} onPress={() => setTab('all')} />
+        </ScrollView>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
+          <Chip label={pub ? `Editorial: ${pub}` : 'Editorial'} icon="business" active={!!pub} onPress={() => setPickPub(true)} />
+          <Chip label="Todo" active={when === 'all'} onPress={() => setWhen('all')} />
+          <Chip label="Ya en tiendas" icon="storefront" active={when === 'shop'} onPress={() => setWhen('shop')} />
+          <Chip label="Próximamente" icon="time" active={when === 'soon'} onPress={() => setWhen('soon')} />
+        </ScrollView>
+
+        {qError ? <ErrorBanner text="No se pudieron leer las novedades guardadas." onRetry={refetch} /> : null}
+        {syncError ? <ErrorBanner text="Sin conexión: mostrando lo guardado de este mes." onRetry={() => load(true)} /> : null}
       </View>
-      <View style={{ flexDirection: 'row', padding: 12, paddingBottom: 6 }}>
-        <Chip label="De mis series" active={tab === 'mine'} onPress={() => setTab('mine')} />
-        <Chip label="Todas las novedades" active={tab === 'all'} onPress={() => setTab('all')} />
-      </View>
-      <View style={{ flexDirection: 'row', paddingHorizontal: 12, paddingBottom: 6, flexWrap: 'wrap', rowGap: 6 }}>
-        <Chip label={pub ? `Editorial: ${pub}` : 'Editorial'} icon="business" active={!!pub} onPress={() => setPickPub(true)} />
-        <Chip label="Todo" active={when === 'all'} onPress={() => setWhen('all')} />
-        <Chip label="Ya en tiendas" icon="storefront" active={when === 'shop'} onPress={() => setWhen('shop')} />
-        <Chip label="Próximamente" icon="time" active={when === 'soon'} onPress={() => setWhen('soon')} />
-      </View>
-      {error && <ErrorBanner text="Sin conexión: mostrando lo guardado de este mes." onRetry={() => load(true)} />}
+
       <PickerModal
         visible={pickMonth}
         title="Mes y año"
@@ -181,60 +228,65 @@ export default function Novedades() {
         onClose={() => setPickMonth(false)}
       />
       <PickerModal visible={pickPub} title="Editorial" options={pubOpts} selected={pub} searchable onSelect={setPub} onClose={() => setPickPub(false)} />
+
       <FlashList
         data={rows}
         keyExtractor={(r) => r.k}
         getItemType={(r) => (r.header ? 'h' : 'r')}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={C.accent} />}
         ListEmptyComponent={
-          <Empty
-            text={
-              tab === 'mine'
-                ? 'Aún no hay novedades de tus series este mes. Marca tomos como «Tengo» o añade una colección a Deseos.'
-                : 'Sin novedades. Desliza para actualizar.'
-            }
-          />
+          initialBusy ? (
+            <ActivityIndicator color={C.accent} style={s.loader} />
+          ) : (
+            <Empty
+              icon="calendar-outline"
+              text={
+                tab === 'mine'
+                  ? 'Aún no hay novedades de tus series este mes. Marca tomos como «Tengo» o añade una colección a Deseos.'
+                  : 'Sin novedades. Desliza para actualizar.'
+              }
+            />
+          )
         }
-        contentContainerStyle={{ paddingBottom: 24 }}
+        contentContainerStyle={s.listContent}
         renderItem={({ item }) => {
           if (item.header) {
-            return <Text style={{ color: C.accent, fontWeight: '800', fontSize: 15, padding: 12, paddingBottom: 4 }}>{item.header}</Text>;
+            return <Text style={s.groupHeader}>{item.header}</Text>;
           }
           const r = item.r!;
-          const past = r.date <= today;
+          const st = releaseStatus(r);
+          const canMark = st === 'shop' || !!r.owned;
+          const statusLabel = st === 'shop' ? 'Ya en tiendas' : st === 'approx' ? 'Fecha estimada' : 'Próximamente';
+          const statusColor = st === 'shop' ? C.green : C.amber;
           const busy = marking.has(r.id);
           return (
             <Pressable
               onPress={() => router.push(`/edition/${r.edition_id}`)}
-              style={{
-                flexDirection: 'row',
-                backgroundColor: C.card,
-                marginHorizontal: 12,
-                marginVertical: 4,
-                padding: 10,
-                borderRadius: 12,
-                alignItems: 'center',
-              }}
+              style={({ pressed }) => [s.row, pressed && s.rowPressed]}
             >
-              <Cover uri={r.cover_url} style={{ width: 50, height: 72 }} />
-              <View style={{ flex: 1, marginHorizontal: 12 }}>
-                <Text style={{ color: C.text, fontWeight: '700' }} numberOfLines={2}>
+              <Cover uri={r.cover_url} style={s.cover} />
+              <View style={s.body}>
+                <Text style={s.title} numberOfLines={2}>
                   {r.title}
                 </Text>
-                <Text style={{ color: past ? C.green : C.amber, fontSize: 12, marginTop: 4 }}>
-                  {fmtDate(r.date)} · {past ? 'Ya en tiendas' : 'Próximamente'}
+                <Text style={[s.dateText, { color: statusColor }]} numberOfLines={1}>
+                  {fmtDate(r.date, r.date_approx)} · {statusLabel}
                 </Text>
-                {tab === 'mine' && <Text style={{ color: C.dim, fontSize: 12 }}>{r.publisher}</Text>}
-              </View>
-              <View style={{ gap: 6 }}>
-                {past ? (
-                  busy ? (
-                    <ActivityIndicator size="small" color={C.accent} style={{ paddingHorizontal: 14 }} />
-                  ) : (
-                    <Chip label={r.owned ? 'Tengo ✓' : 'Tengo'} active={!!r.owned} onPress={() => mark(r)} />
-                  )
+                {tab === 'mine' ? (
+                  <Text style={s.pubText} numberOfLines={1}>
+                    {r.publisher}
+                  </Text>
                 ) : null}
               </View>
+              {canMark ? (
+                <View style={s.actionWrap}>
+                  {busy ? (
+                    <ActivityIndicator size="small" color={C.accent} style={s.actionSpinner} />
+                  ) : (
+                    <Chip label={r.owned ? 'Tengo ✓' : 'Tengo'} active={!!r.owned} onPress={() => mark(r)} />
+                  )}
+                </View>
+              ) : null}
             </Pressable>
           );
         }}
@@ -242,3 +294,53 @@ export default function Novedades() {
     </View>
   );
 }
+
+const s = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: C.bg },
+  fixedTop: { paddingBottom: S.xxs },
+  monthBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: S.sm,
+    paddingTop: S.xs,
+    paddingBottom: S.xxs,
+  },
+  navBtn: { padding: S.sm },
+  monthPick: { flexDirection: 'row', alignItems: 'center', paddingVertical: S.xxs, paddingHorizontal: S.sm },
+  monthText: { ...T.title, color: C.text },
+  chipRow: {
+    paddingHorizontal: S.md,
+    paddingVertical: S.xxs,
+    alignItems: 'center',
+    gap: S.sm,
+  },
+  groupHeader: {
+    ...T.card,
+    color: C.accent,
+    paddingHorizontal: S.md,
+    paddingTop: S.md,
+    paddingBottom: S.xxs,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.border,
+    marginHorizontal: S.md,
+    marginVertical: S.xxs,
+    padding: S.md,
+    borderRadius: R.lg,
+  },
+  rowPressed: { borderColor: C.borderStrong, opacity: 0.9 },
+  cover: { width: 50, height: 72 },
+  body: { flex: 1, marginLeft: S.md, marginRight: S.sm },
+  title: { ...T.card, color: C.text },
+  dateText: { ...T.caption, fontWeight: '600', marginTop: S.xxs },
+  pubText: { ...T.caption, color: C.dim, marginTop: 2 },
+  actionWrap: { alignItems: 'flex-end', justifyContent: 'center' },
+  actionSpinner: { paddingHorizontal: S.md },
+  loader: { marginTop: S.xxl },
+  listContent: { paddingBottom: S.xxl },
+});

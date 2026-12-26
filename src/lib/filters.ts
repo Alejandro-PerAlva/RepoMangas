@@ -129,6 +129,17 @@ export const isOut = (
 
 export const eur = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
 
+/** Devuelve true si hay algún filtro de estado o faceta activo (excluye ordenación). */
+export const hasActiveFilters = (f: Filters) =>
+  f.state !== 'all' || !!(f.publisher || f.author || f.genre || f.format || f.status);
+
+/** Etiqueta legible del país/idioma de origen de la obra ("Japón" por defecto para japonés). */
+export const formatOriginRegion = (originLang: string | null | undefined): string => {
+  const clean = originLang?.trim();
+  if (!clean || clean.toLowerCase() === 'japonés' || clean.toLowerCase() === 'japones') return 'Japón';
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+};
+
 export const fmtDate = (iso: string | null, approx?: number) => {
   if (!iso) return 'Sin fecha';
   const d = new Date(iso + 'T00:00:00');

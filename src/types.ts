@@ -59,10 +59,12 @@ export interface ReleaseItem {
   title: string;
   number: number | null;
   date: string;
+  date_approx: number;
   publisher: string;
   cover_url: string | null;
   owned: number;
   mine: number;
+  volume_out: number;
 }
 
 export interface ParsedVolume {
@@ -105,6 +107,7 @@ export interface ParsedRelease {
   title: string;
   number: number | null;
   date: string;
+  date_approx: number;
   publisher: string;
   publisher_id: number | null;
   cover_url: string | null;

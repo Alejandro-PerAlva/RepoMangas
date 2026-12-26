@@ -42,9 +42,9 @@ describe('migración de datos de Mangas 1.2 -> 2.1 (SQLite real)', () => {
     (globalThis as any).__testDb = raw;
   });
 
-  it('migra a v7 conservando la colección y limpiando solo cachés con ids antiguos', async () => {
+  it('migra a v8 conservando la colección y limpiando solo cachés con ids antiguos', async () => {
     const db = await getDb();
-    assert.equal((await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'))!.user_version, 7);
+    assert.equal((await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'))!.user_version, 8);
     const ed = await db.getFirstAsync<any>('SELECT * FROM editions WHERE id = 1');
     assert.equal(ed.name, 'Naruto (Glénat)');
     assert.equal(ed.followed, 1);
@@ -106,5 +106,85 @@ describe('migración de datos de Mangas 1.2 -> 2.1 (SQLite real)', () => {
     assert.equal((await repo.getEdition(50))!.owned_count, 1);
     assert.equal((await db.getFirstAsync<any>('SELECT COUNT(*) n FROM authors'))!.n, 0);
     assert.deepEqual(await repo.legacyEditionIds(), [50]);
+  });
+
+  it('migración v8 añade releases.date_approx y publisher_editions.cover_url, y optimizaciones de repo funcionan', async () => {
+    const db = await getDb();
+    const relCols = (await db.getAllAsync<{ name: string }>('PRAGMA table_info(releases)')).map((c) => c.name);
+    const pubCols = (await db.getAllAsync<{ name: string }>('PRAGMA table_info(publisher_editions)')).map((c) => c.name);
+    assert.ok(relCols.includes('date_approx'), 'releases tiene date_approx');
+    assert.ok(pubCols.includes('cover_url'), 'publisher_editions tiene cover_url');
+
+    // savePublisherEditions / listPublisherEditions conserva cover_url
+    await repo.savePublisherEditions(77, 'Norma Editorial', [
+      { id: 50, name: 'Berserk (Panini)', cover_url: 'https://cdn.listadomanga.es/berserk.jpg' },
+    ]);
+    const pubEds = await repo.listPublisherEditions(77);
+    assert.equal(pubEds.length, 1);
+    assert.equal(pubEds[0].cover_url, 'https://cdn.listadomanga.es/berserk.jpg');
+
+    // replaceReleases + listReleases(ym) filtra por mes en SQL y propaga date_approx
+    await repo.replaceReleases(
+      [
+        {
+          edition_code: 'abcde',
+          edition_id: 50,
+          title: 'Berserk nº 1',
+          number: 1,
+          date: '2026-11-15',
+          date_approx: 0,
+          publisher: 'Panini',
+          publisher_id: 99,
+          cover_url: null,
+        },
+        {
+          edition_code: 'abcde',
+          edition_id: 50,
+          title: 'Berserk nº 2',
+          number: 2,
+          date: '2026-12-01',
+          date_approx: 1,
+          publisher: 'Panini',
+          publisher_id: 99,
+          cover_url: null,
+        },
+      ],
+      ['2026-11', '2026-12'],
+    );
+    const nov = await repo.listReleases('2026-11');
+    const dec = await repo.listReleases('2026-12');
+    assert.equal(nov.length, 1);
+    assert.equal(nov[0].date_approx, 0);
+    assert.equal(nov[0].owned, 1);
+    assert.equal(nov[0].volume_out, 1);
+    assert.equal(dec.length, 1);
+    assert.equal(dec[0].date_approx, 1);
+
+    // getEdition(id) optimizado y getStats() consolidado
+    await db.runAsync("UPDATE editions SET publisher = 'Panini', followed = 1 WHERE id = 50");
+    await db.runAsync('UPDATE volumes SET price = 15 WHERE id = 90');
+    await db.runAsync(
+      "INSERT INTO volumes (edition_id, number, title, release_date, price, phase, is_pack) VALUES (50, 2, 'Berserk nº 2', '2020-01-01', 15, 0, 0)",
+    );
+    const ed50 = await repo.getEdition(50);
+    assert.ok(ed50);
+    assert.equal(ed50.owned_count, 1);
+    assert.equal(ed50.read_count, 1);
+    assert.equal(ed50.wish_count, 1);
+    assert.equal(ed50.wish_price, 15);
+
+    const stats = await repo.getStats();
+    assert.equal(stats.owned, 1);
+    assert.equal(stats.read, 1);
+    assert.equal(stats.value, 15);
+    assert.equal(stats.started, 1);
+    assert.equal(stats.completed, 0);
+    assert.equal(stats.wishNow, 15);
+    assert.equal(stats.wishCount, 1);
+    assert.equal(stats.wishEditions, 1);
+    assert.deepEqual(
+      stats.topPublishers.map((p) => ({ name: p.name, count: p.count })),
+      [{ name: 'Panini', count: 1 }],
+    );
   });
 });

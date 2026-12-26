@@ -3,12 +3,17 @@ import { dbSubscribe, dbVersion, type DbChannel } from './client';
 
 const DEFAULT_CHANNELS: DbChannel[] = ['all'];
 
-/** Runs `fn` on mount, on dep change, and whenever any subscribed DB channel is mutated. */
+/**
+ * Runs `fn` on mount, on dep change, and whenever any subscribed DB channel is mutated.
+ * When `enabled` is false (e.g. an unfocused tab), queries are paused; if any channel
+ * invalidates or deps change while paused, it re-runs automatically upon returning to `enabled = true`.
+ */
 export function useQuery<T>(
   fn: () => Promise<T>,
   deps: unknown[],
   initial: T,
   channels: DbChannel[] = DEFAULT_CHANNELS,
+  enabled = true,
 ) {
   const chKey = channels.join(',');
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -24,16 +29,31 @@ export function useQuery<T>(
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const run = useCallback(fn, deps);
-  const last = useRef(0);
+  const lastRunAt = useRef(0);
+  const lastFetched = useRef<{ v: number; manualTick: number; run: (() => Promise<T>) | null; done: boolean }>({
+    v: -1,
+    manualTick: -1,
+    run: null,
+    done: false,
+  });
 
   useEffect(() => {
+    if (!enabled) return;
+
+    const prev = lastFetched.current;
+    const isStale = !prev.done || prev.v !== v || prev.manualTick !== manualTick || prev.run !== run;
+    if (!isStale) return;
+
     let alive = true;
-    const wait = Math.max(0, last.current + 100 - Date.now());
+    const immediate = !prev.done || prev.run !== run || prev.manualTick !== manualTick;
+    const wait = immediate ? 0 : Math.max(0, lastRunAt.current + 100 - Date.now());
+
     const t = setTimeout(() => {
-      last.current = Date.now();
+      lastRunAt.current = Date.now();
       run()
         .then((d) => {
           if (!alive) return;
+          lastFetched.current = { v, manualTick, run, done: true };
           setData(d);
           setError(null);
         })
@@ -44,12 +64,13 @@ export function useQuery<T>(
         .finally(() => {
           if (alive) setLoading(false);
         });
-    }, v === 0 && manualTick === 0 ? 0 : wait);
+    }, wait);
+
     return () => {
       alive = false;
       clearTimeout(t);
     };
-  }, [run, v, manualTick]);
+  }, [run, v, manualTick, enabled]);
 
   const refetch = useCallback(() => {
     setLoading(true);

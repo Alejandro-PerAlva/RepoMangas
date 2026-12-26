@@ -14,8 +14,20 @@ export const todayISO = () => {
 
 const placeholders = (n: number) => Array(n).fill('?').join(',');
 
+/** A volume can only be owned/read once it is published (phase = 0) and on sale. */
+export const OUT_SQL = (today: string) =>
+  `v.phase = 0 AND (v.release_date IS NULL OR v.release_date_approx = 1 OR v.release_date <= '${today}')`;
+
+/** Completa: serie cerrada en España, con al menos 1 tomo editado y todos los tomos tenidos. */
+export const COMPLETE_SQL = `e.status = 'Cerrada'
+  AND (SELECT COUNT(*) FROM volumes v WHERE v.is_pack = 0 AND v.phase = 0 AND v.edition_id = e.id) > 0
+  AND NOT EXISTS (
+    SELECT 1 FROM volumes v LEFT JOIN user_volume_state s ON s.volume_id = v.id
+    WHERE v.is_pack = 0 AND v.edition_id = e.id AND COALESCE(s.owned, 0) = 0
+  )`;
+
 /** Aggregated edition summary avoiding 9 correlated subqueries per row. */
-const SUMMARY_SQL = `
+const summarySql = (aggFilter = '') => `
 SELECT e.id, e.work_id, e.name, w.title AS work_title, e.publisher_id, e.publisher, e.format, e.size,
   w.genre, e.status, e.status_jp, e.origin_lang, e.total_jp, e.followed, e.total_es,
   (SELECT group_concat(a.name, ', ') FROM (
@@ -48,9 +60,11 @@ LEFT JOIN (
     MIN(CASE WHEN COALESCE(s.owned, 0) = 1 AND COALESCE(s.read, 0) = 0 THEN v.number ELSE NULL END) AS next_unread
   FROM volumes v
   LEFT JOIN user_volume_state s ON s.volume_id = v.id
-  WHERE v.is_pack = 0
+  WHERE v.is_pack = 0 ${aggFilter}
   GROUP BY v.edition_id
 ) agg ON agg.edition_id = e.id`;
+
+const SUMMARY_SQL = summarySql();
 
 export async function listAllEditions(): Promise<EditionSummary[]> {
   const db = await getDb();
@@ -74,7 +88,7 @@ export async function listWishedEditions(): Promise<EditionSummary[]> {
 export async function getEdition(id: number): Promise<EditionSummary | null> {
   if (!Number.isInteger(id) || id <= 0) return null;
   const db = await getDb();
-  return db.getFirstAsync<EditionSummary>(`${SUMMARY_SQL} WHERE e.id = ?`, id);
+  return db.getFirstAsync<EditionSummary>(`${summarySql('AND v.edition_id = ?')} WHERE e.id = ?`, id, id);
 }
 
 export async function getEditionMeta(id: number) {
@@ -134,10 +148,6 @@ export async function listWishlist(): Promise<WishlistVolume[]> {
      ORDER BY v.phase, v.release_date IS NULL, v.release_date, e.name COLLATE NOCASE, v.number`
   );
 }
-
-/** A volume can only be owned/read once it is published (phase = 0) and on sale. */
-const outCondition = (today: string) =>
-  `v.phase = 0 AND (v.release_date IS NULL OR v.release_date_approx = 1 OR v.release_date <= '${today}')`;
 
 export async function saveEdition(p: ParsedEdition, knownId?: number): Promise<number[]> {
   const db = await getDb();
@@ -325,14 +335,19 @@ async function syncAutoWish(editionId: number, added: boolean) {
   }
 }
 
-export async function setVolumeFlag(volumeId: number, flag: 'owned' | 'read', value: boolean) {
+export async function isVolumeOut(volumeId: number): Promise<boolean> {
   const db = await getDb();
   const today = todayISO();
-  if (value) {
-    const ok = await db.getFirstAsync<{ id: number }>(
-      `SELECT v.id FROM volumes v WHERE v.id = ? AND ${outCondition(today)}`, volumeId
-    );
-    if (!ok) return; // aún no ha salido a tienda
+  const ok = await db.getFirstAsync<{ id: number }>(
+    `SELECT v.id FROM volumes v WHERE v.id = ? AND ${OUT_SQL(today)}`, volumeId
+  );
+  return !!ok;
+}
+
+export async function setVolumeFlag(volumeId: number, flag: 'owned' | 'read', value: boolean): Promise<void> {
+  const db = await getDb();
+  if (value && !(await isVolumeOut(volumeId))) {
+    return; // aún no ha salido a tienda
   }
   await ensureState(volumeId);
   const extra = flag === 'owned' && !value ? ', read = 0' : flag === 'read' && value ? ', owned = 1' : '';
@@ -352,7 +367,7 @@ export async function ownedAndReadUpTo(editionId: number, n: number) {
   const db = await getDb();
   const today = todayISO();
   const vols = await db.getAllAsync<{ id: number }>(
-    `SELECT v.id FROM volumes v WHERE ${outCondition(today)} AND v.is_pack = 0 AND v.edition_id = ? AND v.number <= ?`,
+    `SELECT v.id FROM volumes v WHERE ${OUT_SQL(today)} AND v.is_pack = 0 AND v.edition_id = ? AND v.number <= ?`,
     editionId, n
   );
   await db.withTransactionAsync(async () => {
@@ -372,7 +387,7 @@ export async function bulkAction(editionId: number, action: BulkAction) {
   const today = todayISO();
   const vols = action === 'ownAll'
     ? await db.getAllAsync<{ id: number }>(
-        `SELECT v.id FROM volumes v WHERE v.edition_id = ? AND v.is_pack = 0 AND ${outCondition(today)}`, editionId
+        `SELECT v.id FROM volumes v WHERE v.edition_id = ? AND v.is_pack = 0 AND ${OUT_SQL(today)}`, editionId
       )
     : await db.getAllAsync<{ id: number }>('SELECT id FROM volumes WHERE edition_id = ?', editionId);
 
@@ -411,8 +426,8 @@ export async function replaceReleases(items: ParsedRelease[], monthPrefixes: str
     for (const m of monthPrefixes) await db.runAsync('DELETE FROM releases WHERE date LIKE ?', `${m}%`);
     for (const r of items) {
       await db.runAsync(
-        'INSERT OR IGNORE INTO releases (edition_id, title, number, date, publisher, cover_url) VALUES (?,?,?,?,?,?)',
-        r.edition_id, r.title, r.number, r.date, r.publisher, r.cover_url
+        'INSERT OR IGNORE INTO releases (edition_id, title, number, date, date_approx, publisher, cover_url) VALUES (?,?,?,?,?,?,?)',
+        r.edition_id, r.title, r.number, r.date, r.date_approx ?? 0, r.publisher, r.cover_url
       );
     }
     for (const r of items) {
@@ -424,17 +439,20 @@ export async function replaceReleases(items: ParsedRelease[], monthPrefixes: str
   bump('releases', 'publishers');
 }
 
-export async function listReleases(): Promise<ReleaseItem[]> {
+export async function listReleases(ym?: string): Promise<ReleaseItem[]> {
   const db = await getDb();
-  return db.getAllAsync<ReleaseItem>(
-    `SELECT r.*,
+  const today = todayISO();
+  const where = ym ? 'WHERE r.date LIKE ?' : '';
+  const sql = `SELECT r.*,
        COALESCE((SELECT s.owned FROM volumes v JOIN user_volume_state s ON s.volume_id = v.id
                  WHERE v.edition_id = r.edition_id AND v.number = r.number AND v.is_pack = 0), 0) AS owned,
        CASE WHEN EXISTS (SELECT 1 FROM editions e WHERE e.id = r.edition_id AND (e.followed = 1 OR EXISTS
               (SELECT 1 FROM volumes v JOIN user_volume_state s ON s.volume_id = v.id
-               WHERE v.edition_id = e.id AND s.owned = 1))) THEN 1 ELSE 0 END AS mine
-     FROM releases r ORDER BY r.date, r.publisher, r.title`
-  );
+               WHERE v.edition_id = e.id AND s.owned = 1))) THEN 1 ELSE 0 END AS mine,
+       COALESCE((SELECT CASE WHEN ${OUT_SQL(today)} THEN 1 ELSE 0 END FROM volumes v
+                 WHERE v.edition_id = r.edition_id AND v.number = r.number AND v.is_pack = 0), 0) AS volume_out
+     FROM releases r ${where} ORDER BY r.date, r.publisher, r.title`;
+  return ym ? db.getAllAsync<ReleaseItem>(sql, `${ym}%`) : db.getAllAsync<ReleaseItem>(sql);
 }
 
 export async function editionsToTrack(editionIds: number[]): Promise<number[]> {
@@ -487,8 +505,8 @@ export async function savePublisherEditions(publisherId: number, name: string | 
     await db.runAsync('DELETE FROM publisher_editions WHERE publisher_id = ?', publisherId);
     for (const i of items) {
       await db.runAsync(
-        'INSERT OR REPLACE INTO publisher_editions (publisher_id, edition_id, name) VALUES (?,?,?)',
-        publisherId, i.id, i.name
+        'INSERT OR REPLACE INTO publisher_editions (publisher_id, edition_id, name, cover_url) VALUES (?,?,?,?)',
+        publisherId, i.id, i.name, i.cover_url ?? null
       );
     }
   });
@@ -500,7 +518,10 @@ export async function listPublisherEditions(publisherId: number): Promise<LinkIt
   const db = await getDb();
   return db.getAllAsync<LinkItem>(
     `SELECT pe.edition_id AS id, pe.name,
-       (SELECT cover_url FROM volumes v WHERE v.is_pack = 0 AND v.edition_id = pe.edition_id ORDER BY number LIMIT 1) AS cover_url
+       COALESCE(
+         pe.cover_url,
+         (SELECT cover_url FROM volumes v WHERE v.is_pack = 0 AND v.edition_id = pe.edition_id ORDER BY number LIMIT 1)
+       ) AS cover_url
      FROM publisher_editions pe WHERE publisher_id = ? ORDER BY pe.name COLLATE NOCASE`,
     publisherId
   );
@@ -530,38 +551,35 @@ export async function getStats(): Promise<Stats> {
   const db = await getDb();
   const today = todayISO();
   const monthEnd = today.slice(0, 7) + '-31';
-  const one = async (sql: string, ...p: (string | number)[]) =>
-    (await db.getFirstAsync<{ n: number }>(sql, ...p))?.n ?? 0;
+  const outSql = OUT_SQL(today);
 
-  const owned = await one('SELECT COUNT(*) n FROM user_volume_state s JOIN volumes v ON v.id = s.volume_id WHERE s.owned = 1 AND v.is_pack = 0');
-  const read = await one('SELECT COUNT(*) n FROM user_volume_state s JOIN volumes v ON v.id = s.volume_id WHERE s.owned = 1 AND s.read = 1 AND v.is_pack = 0');
-  const value = await one('SELECT COALESCE(SUM(v.price),0) n FROM volumes v JOIN user_volume_state s ON s.volume_id = v.id WHERE s.owned = 1 AND v.is_pack = 0');
-  const started = await one('SELECT COUNT(DISTINCT v.edition_id) n FROM volumes v JOIN user_volume_state s ON s.volume_id = v.id WHERE s.owned = 1 AND v.is_pack = 0');
-  const completed = await one(
-    `SELECT COUNT(*) n FROM editions e
-     WHERE e.status = 'Cerrada'
-       AND (SELECT COUNT(*) FROM volumes v WHERE v.is_pack = 0 AND v.phase = 0 AND v.edition_id = e.id) > 0
-       AND NOT EXISTS (
-         SELECT 1 FROM volumes v LEFT JOIN user_volume_state s ON s.volume_id = v.id
-         WHERE v.is_pack = 0 AND v.edition_id = e.id AND COALESCE(s.owned,0) = 0
-       )`
+  const coll = await db.getFirstAsync<{
+    owned: number; read: number; value: number; started: number; completed: number;
+  }>(
+    `SELECT
+       COALESCE(SUM(CASE WHEN s.owned = 1 THEN 1 ELSE 0 END), 0) AS owned,
+       COALESCE(SUM(CASE WHEN s.owned = 1 AND s.read = 1 THEN 1 ELSE 0 END), 0) AS read,
+       COALESCE(SUM(CASE WHEN s.owned = 1 THEN COALESCE(v.price, 0) ELSE 0 END), 0) AS value,
+       COUNT(DISTINCT CASE WHEN s.owned = 1 THEN v.edition_id END) AS started,
+       (SELECT COUNT(*) FROM editions e WHERE ${COMPLETE_SQL}) AS completed
+     FROM volumes v
+     JOIN user_volume_state s ON s.volume_id = v.id
+     WHERE v.is_pack = 0`
   );
 
-  const wq = WISH_FROM;
-  const wishNow = await one(
-    `SELECT COALESCE(SUM(v.price),0) n ${wq} AND v.phase = 0 AND (v.release_date IS NULL OR v.release_date_approx = 1 OR v.release_date <= ?)`,
-    today
+  const wish = await db.getFirstAsync<{
+    wishNow: number; wishMonth: number; wishLater: number; wishCount: number; wishEditions: number;
+  }>(
+    `SELECT
+       COALESCE(SUM(CASE WHEN ${outSql} THEN COALESCE(v.price, 0) ELSE 0 END), 0) AS wishNow,
+       COALESCE(SUM(CASE WHEN NOT (${outSql}) AND v.release_date > ? AND v.release_date <= ? THEN COALESCE(v.price, 0) ELSE 0 END), 0) AS wishMonth,
+       COALESCE(SUM(CASE WHEN NOT (${outSql}) AND (v.release_date IS NULL OR v.release_date > ?) THEN COALESCE(v.price, 0) ELSE 0 END), 0) AS wishLater,
+       COUNT(*) AS wishCount,
+       COUNT(DISTINCT e.id) AS wishEditions
+     ${WISH_FROM}`,
+    today, monthEnd, monthEnd
   );
-  const wishMonth = await one(
-    `SELECT COALESCE(SUM(v.price),0) n ${wq} AND NOT (v.phase = 0 AND (v.release_date IS NULL OR v.release_date_approx = 1 OR v.release_date <= ?)) AND v.release_date > ? AND v.release_date <= ?`,
-    today, today, monthEnd
-  );
-  const wishLater = await one(
-    `SELECT COALESCE(SUM(v.price),0) n ${wq} AND NOT (v.phase = 0 AND (v.release_date IS NULL OR v.release_date_approx = 1 OR v.release_date <= ?)) AND (v.release_date IS NULL OR v.release_date > ?)`,
-    today, monthEnd
-  );
-  const wishCount = await one(`SELECT COUNT(*) n ${wq}`);
-  const wishEditions = await one(`SELECT COUNT(DISTINCT e.id) n ${wq}`);
+
   const topPublishers = await db.getAllAsync<{ name: string; count: number }>(
     `SELECT e.publisher AS name, COUNT(*) AS count
      FROM volumes v
@@ -573,7 +591,19 @@ export async function getStats(): Promise<Stats> {
      LIMIT 5`
   );
 
-  return { owned, read, value, started, completed, wishNow, wishMonth, wishLater, wishCount, wishEditions, topPublishers };
+  return {
+    owned: coll?.owned ?? 0,
+    read: coll?.read ?? 0,
+    value: coll?.value ?? 0,
+    started: coll?.started ?? 0,
+    completed: coll?.completed ?? 0,
+    wishNow: wish?.wishNow ?? 0,
+    wishMonth: wish?.wishMonth ?? 0,
+    wishLater: wish?.wishLater ?? 0,
+    wishCount: wish?.wishCount ?? 0,
+    wishEditions: wish?.wishEditions ?? 0,
+    topPublishers,
+  };
 }
 
 // ---------- backup (v1 & v2 compatible) ----------
